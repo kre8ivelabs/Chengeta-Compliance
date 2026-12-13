@@ -32,6 +32,18 @@ Copy `.env.example` to `.env`. Only public, non-secret values belong there — e
 - An email whose local part starts with `platform.` (e.g. `platform.admin@example.com`) signs in as a CHENGETA platform administrator, which reveals Platform Administration.
 - Token pages accept any token: `/invitation?token=demo`, `/reset-password?token=demo`, `/activate?token=demo`.
 - All figures are generated sample data, labelled "Demonstration data" in the UI. No external integration is connected.
+- Changes you make (vehicles, drivers, renewals, uploads) are held in memory and reset when the page reloads.
+- Uploaded files are validated and their metadata recorded, but file contents are discarded. Opening a document explains that files are not stored in demonstration mode.
+- The email prefix picks the demo role, to try permissions:
+
+  | Prefix | Role | Can do |
+  |---|---|---|
+  | *(none)* | Organisation administrator | Everything |
+  | `compliance.` | Compliance manager | Update and verify records, upload documents |
+  | `fleet.` | Fleet manager | Edit vehicles and drivers, assign, update records (unverified), upload |
+  | `operations.` | Operations manager | Edit vehicles, assign drivers, upload |
+  | `finance.` | Finance officer | Upload documents |
+  | `auditor.` | Auditor | Read and export only |
 
 ## Architecture
 
@@ -39,7 +51,7 @@ Copy `.env.example` to `.env`. Only public, non-secret values belong there — e
 src/
   app/           App, router, route guards, providers, contexts (auth, organisation, shell)
   components/    Shared design system: ui/, layout/, navigation/, forms/, tables/, charts/, feedback/, brand/
-  features/      Feature modules (auth, dashboard, modules, notifications, account, errors)
+  features/      Feature modules (auth, dashboard, vehicles, compliance, drivers, documents, modules, notifications, account, errors)
   services/      api/ (HTTP client, errors), auth/, mock/ (demonstration data + mock services), domain services
   constants/     Routes, navigation, labels, planned module scopes
   schemas/       Zod validation schemas
@@ -62,4 +74,13 @@ Each service exposes one interface with a mock and an HTTP implementation, chose
 |---|---|---|
 | 1 | Design system, shell, sidebar, top bar, auth pages | Done |
 | 2 | Executive Dashboard | Done |
-| 3–7 | Fleet, compliance operations, documents & finance, reports, administration | Routes exist and show the planned scope; not yet built |
+| 3 | Vehicle Register, Compliance Profiles, Driver Management | Done |
+| 4–7 | Compliance operations, documents & finance, reports, administration | Routes exist and show the planned scope; not yet built |
+
+### Phase 3 notes
+
+- The **Vehicle Register** is an internal company asset register. It does not register vehicles, transfer ownership or issue documents with any authority.
+- Compliance records capture what an authority or provider issued (ZINARA, VID, insurers, permit issuers). CHENGETA does not issue or verify anything with them.
+- A **renewal** creates a new record and keeps the old one as history. A **correction** edits the current record and logs each changed field.
+- Required compliance categories per vehicle type are defaults in `src/constants/requirements.ts`. In production the backend decides what is required.
+- Backend endpoints the HTTP services expect: `/vehicles`, `/vehicles/:id/{compliance-records,documents,activity}`, `/vehicles/bulk/operational-status`, `/drivers`, `PUT|DELETE /vehicles/:id/driver`, `/compliance/profiles`, `POST /compliance/records`, `/compliance/records/:id/{renew,correct}`, `POST /documents`, `POST /documents/:id/download-url`.

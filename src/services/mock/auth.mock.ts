@@ -1,5 +1,6 @@
 import type { AuthService } from '@/services/auth/authService';
-import type { AuthUser, Session } from '@/types/auth';
+import type { AuthUser, OrganisationRole, Session } from '@/types/auth';
+import { ROLE_LABEL } from '@/constants/labels';
 import { ApiError } from '@/services/api/errors';
 import { mockDelay } from './delay';
 import { MOCK_ORGANISATIONS } from './data/organisations';
@@ -13,6 +14,19 @@ import { MOCK_ORGANISATIONS } from './data/organisations';
 const STORAGE_KEY = 'chengeta.demo.session';
 const SESSION_HOURS = 8;
 
+/**
+ * Demonstration only: an email such as auditor.jane@example.com signs in with
+ * that role so role-dependent screens can be reviewed. Roles come from the API
+ * in production.
+ */
+const DEMO_ROLE_PREFIXES: Record<string, OrganisationRole> = {
+  auditor: 'auditor',
+  finance: 'finance_officer',
+  fleet: 'fleet_manager',
+  compliance: 'compliance_manager',
+  operations: 'operations_manager',
+};
+
 function titleCase(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
 }
@@ -20,19 +34,26 @@ function titleCase(s: string): string {
 function userFromEmail(email: string): AuthUser {
   const local = email.split('@')[0] ?? 'user';
   const parts = local.split(/[._-]+/).filter(Boolean);
-  const isPlatform = parts[0]?.toLowerCase() === 'platform';
-  const nameParts = isPlatform ? parts.slice(1) : parts;
+  const prefix = parts[0]?.toLowerCase() ?? '';
+  const isPlatform = prefix === 'platform';
+  const demoRole = DEMO_ROLE_PREFIXES[prefix];
+  const nameParts = isPlatform || demoRole ? parts.slice(1) : parts;
   return {
     id: 'usr-demo-001',
     firstName: titleCase(nameParts[0] ?? 'Demo'),
     lastName: titleCase(nameParts[1] ?? 'User'),
     email,
-    jobTitle: isPlatform ? 'Platform Administrator' : 'Compliance Manager',
-    role: 'organisation_admin',
+    jobTitle: isPlatform ? 'Platform Administrator' : demoRole ? ROLE_LABEL[demoRole] : 'Compliance Manager',
+    role: demoRole ?? 'organisation_admin',
     platformRole: isPlatform ? 'platform_admin' : undefined,
     organisationIds: MOCK_ORGANISATIONS.map((o) => o.id),
     lastSignInAt: new Date().toISOString(),
   };
+}
+
+/** Read the demonstration session (used by mock services to attribute audit events). */
+export function readMockSession(): Session | null {
+  return readStored();
 }
 
 function readStored(): Session | null {

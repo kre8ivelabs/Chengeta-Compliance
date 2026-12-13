@@ -1,4 +1,4 @@
-import { FileWarning, IdCard, Landmark, Receipt, ScrollText, ShieldCheck, Wrench, type LucideIcon } from 'lucide-react';
+import { BadgeCheck, FileWarning, HeartPulse, IdCard, Landmark, Receipt, ScrollText, ShieldCheck, Wrench, type LucideIcon } from 'lucide-react';
 import type { ComplianceCategory } from '@/types/compliance';
 
 export const CATEGORY_ICON: Record<ComplianceCategory, LucideIcon> = {
@@ -8,5 +8,7 @@ export const CATEGORY_ICON: Record<ComplianceCategory, LucideIcon> = {
   roadworthiness: Wrench,
   permit: ScrollText,
   driver_licence: IdCard,
+  defensive_driving: BadgeCheck,
+  medical_certificate: HeartPulse,
   documentation: FileWarning,
 };

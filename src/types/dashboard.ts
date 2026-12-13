@@ -35,6 +35,7 @@ export interface PriorityAction {
 
 export interface RenewalItem {
   id: string;
+  recordId: string;
   vehicleId: string;
   vehicleLabel: string;
   registration: string;

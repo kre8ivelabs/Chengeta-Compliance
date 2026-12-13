@@ -28,16 +28,19 @@ export function TopBar() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { current } = useOrganisation();
-  const { setMobileNavOpen, setSearchOpen, setNotificationsOpen, setHelpOpen } = useShell();
+  const { setMobileNavOpen, setSearchOpen, setNotificationsOpen, setHelpOpen, pageCrumb } = useShell();
   const now = useClock();
   const { data: notifications } = useQuery({ queryKey: ['notifications'], queryFn: () => notificationService.list() });
   const unread = notifications?.filter((n) => !n.read).length ?? 0;
 
   const match = findNavItem(pathname);
-  const title = match?.item.label ?? PAGE_TITLES[pathname] ?? 'CHENGETA Compliance';
+  const isDetail = !!match && pathname !== match.item.path;
+  const title = (isDetail && pageCrumb) || match?.item.label || PAGE_TITLES[pathname] || 'CHENGETA Compliance';
   const crumbs: Crumb[] = [{ label: current?.shortName ?? 'Home', to: ROUTES.dashboard }];
-  if (match) crumbs.push({ label: match.group.label }, { label: match.item.shortLabel ?? match.item.label });
-  else crumbs.push({ label: title });
+  if (match) {
+    crumbs.push({ label: match.group.label }, { label: match.item.shortLabel ?? match.item.label, to: match.item.path });
+    if (isDetail) crumbs.push({ label: pageCrumb ?? 'Details' });
+  } else crumbs.push({ label: title });
 
   useEffect(() => {
     document.title = `${title} · CHENGETA Compliance`;

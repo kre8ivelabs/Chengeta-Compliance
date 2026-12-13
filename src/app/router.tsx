@@ -18,14 +18,22 @@ const LogoutPage = lazy(() => import('@/features/auth/pages/LogoutPage'));
 
 const DashboardPage = lazy(() => import('@/features/dashboard/pages/DashboardPage'));
 const ModulePlannedPage = lazy(() => import('@/features/modules/ModulePlannedPage'));
+const VehicleRegisterPage = lazy(() => import('@/features/vehicles/pages/VehicleRegisterPage'));
+const VehicleProfilePage = lazy(() => import('@/features/vehicles/pages/VehicleProfilePage'));
+const ComplianceProfilesPage = lazy(() => import('@/features/compliance/pages/ComplianceProfilesPage'));
+const ComplianceProfileDetailPage = lazy(() => import('@/features/compliance/pages/ComplianceProfileDetailPage'));
+const DriversPage = lazy(() => import('@/features/drivers/pages/DriversPage'));
+const DriverProfilePage = lazy(() => import('@/features/drivers/pages/DriverProfilePage'));
 const NotificationsPage = lazy(() => import('@/features/notifications/NotificationsPage'));
 const ProfilePage = lazy(() => import('@/features/account/ProfilePage'));
 const NotFoundPage = lazy(() => import('@/features/errors/NotFoundPage'));
 
 const standalone = (node: ReactNode) => <Suspense fallback={<FullScreenLoader />}>{node}</Suspense>;
 
-/** Modules not yet delivered render their planned-scope page. Replace per phase. */
-const plannedModuleRoutes = ALL_NAV_ITEMS.filter((i) => i.id !== 'dashboard').map((item) => ({
+/** Modules delivered so far. Everything else in the navigation renders its planned-scope page. */
+const DELIVERED = new Set<string>([ROUTES.dashboard, ROUTES.vehicles, ROUTES.complianceProfiles, ROUTES.drivers]);
+
+const plannedModuleRoutes = ALL_NAV_ITEMS.filter((i) => !DELIVERED.has(i.path)).map((item) => ({
   path: item.path,
   element: item.platformOnly ? (
     <RequirePlatformAdmin>
@@ -56,6 +64,12 @@ export const router = createBrowserRouter([
             children: [
               { index: true, element: <Navigate to={ROUTES.dashboard} replace /> },
               { path: ROUTES.dashboard, element: <DashboardPage /> },
+              { path: ROUTES.vehicles, element: <VehicleRegisterPage /> },
+              { path: `${ROUTES.vehicles}/:vehicleId`, element: <VehicleProfilePage /> },
+              { path: ROUTES.complianceProfiles, element: <ComplianceProfilesPage /> },
+              { path: `${ROUTES.complianceProfiles}/:vehicleId`, element: <ComplianceProfileDetailPage /> },
+              { path: ROUTES.drivers, element: <DriversPage /> },
+              { path: `${ROUTES.drivers}/:driverId`, element: <DriverProfilePage /> },
               ...plannedModuleRoutes,
               { path: ROUTES.notifications, element: <NotificationsPage /> },
               { path: ROUTES.profile, element: <ProfilePage /> },

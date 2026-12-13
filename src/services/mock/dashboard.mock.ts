@@ -12,28 +12,35 @@ import type {
 } from '@/types/dashboard';
 import { ROUTES } from '@/constants/routes';
 import { COMPLIANCE_CATEGORY_LABEL } from '@/constants/labels';
-import { deriveItemStatus, worstStatus } from '@/utils/compliance';
-import { addDays, daysBetween } from '@/utils/dates';
+import { worstStatus } from '@/utils/compliance';
+import { addDays } from '@/utils/dates';
 import { formatCurrencyCompact } from '@/utils/format';
-import { getMockFleet, type MockComplianceItem, type MockVehicle } from './data/fleet';
-import { COMPLIANCE_OFFICERS } from './data/people';
+import type { Vehicle } from '@/types/fleet';
+import type { AuditEvent, ComplianceRecordView } from '@/types/records';
+import { auditTarget, currentVehicleRecords, getDataset } from './db';
 import { createRandom } from './random';
 
 const PERIOD_MONTHS: Record<DashboardPeriod, number> = { '30d': 1, '90d': 3, '6m': 6, '12m': 12 };
 const PERIOD_DAYS: Record<DashboardPeriod, number> = { '30d': 30, '90d': 90, '6m': 182, '12m': 365 };
 
-const CATEGORY_ACTION: Record<ComplianceCategory, { label: string; path: string }> = {
-  vehicle_licence: { label: 'Record renewal', path: ROUTES.zinara },
-  road_user_charge: { label: 'Record payment', path: ROUTES.zinara },
-  insurance: { label: 'Update policy', path: ROUTES.insurance },
-  roadworthiness: { label: 'Book inspection', path: ROUTES.inspections },
-  permit: { label: 'Start renewal', path: ROUTES.permits },
-  driver_licence: { label: 'Update licence', path: ROUTES.drivers },
-  documentation: { label: 'Upload document', path: ROUTES.documents },
+const CATEGORY_ACTION: Record<ComplianceCategory, string> = {
+  vehicle_licence: 'Record renewal',
+  road_user_charge: 'Record payment',
+  insurance: 'Update policy',
+  roadworthiness: 'Record inspection',
+  permit: 'Record renewal',
+  driver_licence: 'Update licence',
+  defensive_driving: 'Update certificate',
+  medical_certificate: 'Update certificate',
+  documentation: 'Upload document',
 };
 
-interface EnrichedItem extends MockComplianceItem {
-  vehicle: MockVehicle;
+/** Opens the record's update form on the vehicle's compliance profile. */
+const recordActionPath = (vehicleId: string, recordId: string) => `${ROUTES.complianceProfiles}/${vehicleId}?record=${recordId}`;
+
+interface EnrichedItem extends ComplianceRecordView {
+  vehicle: Vehicle;
+  hasDocument: boolean;
   daysRemaining: number;
   status: ComplianceStatus;
 }
@@ -50,19 +57,17 @@ function priorityFor(item: EnrichedItem): Priority {
 const MONTH_FMT = new Intl.DateTimeFormat('en-GB', { month: 'short' });
 
 export function buildMockDashboard(organisationId: string, period: DashboardPeriod, now: Date = new Date()): DashboardSummary {
-  const { vehicles, items } = getMockFleet(organisationId, now);
-  const byId = new Map(vehicles.map((v) => [v.id, v]));
+  const ds = getDataset(organisationId);
+  const { vehicles } = ds;
 
-  const enriched: EnrichedItem[] = items.map((it) => {
-    const vehicle = byId.get(it.vehicleId)!;
-    const daysRemaining = daysBetween(now, new Date(it.expiryDate));
-    return { ...it, vehicle, daysRemaining, status: deriveItemStatus(daysRemaining, it.verified) };
-  });
+  const enriched: EnrichedItem[] = vehicles.flatMap((vehicle) =>
+    currentVehicleRecords(ds, vehicle.id).map((rec) => ({ ...rec, vehicle, hasDocument: rec.documentCount > 0 })),
+  );
 
   // ---- Vehicle-level status ----
   const vehicleStatus = new Map<string, ComplianceStatus>();
   for (const v of vehicles) {
-    vehicleStatus.set(v.id, worstStatus(enriched.filter((e) => e.vehicleId === v.id).map((e) => e.status)));
+    vehicleStatus.set(v.id, worstStatus(enriched.filter((e) => e.vehicle.id === v.id).map((e) => e.status)));
   }
   const compliantVehicles = [...vehicleStatus.values()].filter((s) => s === 'compliant').length;
   const attentionVehicles = [...vehicleStatus.values()].filter((s) => s === 'overdue' || s === 'expiring').length;
@@ -114,7 +119,7 @@ export function buildMockDashboard(organisationId: string, period: DashboardPeri
     const overdue = e.daysRemaining < 0;
     return {
       id: `pa-${e.id}`,
-      vehicleId: e.vehicleId,
+      vehicleId: e.vehicle.id,
       registration: e.vehicle.registration,
       fleetNumber: e.vehicle.fleetNumber,
       category: e.category,
@@ -125,14 +130,14 @@ export function buildMockDashboard(organisationId: string, period: DashboardPeri
       daysRemaining: e.daysRemaining,
       priority: priorityFor(e),
       status: e.status,
-      actionLabel: action.label,
-      actionPath: `${action.path}?vehicle=${e.vehicleId}`,
+      actionLabel: action,
+      actionPath: recordActionPath(e.vehicle.id, e.id),
     };
   });
   for (const e of missingDocs.slice(0, 4)) {
     priorityActions.push({
       id: `pa-doc-${e.id}`,
-      vehicleId: e.vehicleId,
+      vehicleId: e.vehicle.id,
       registration: e.vehicle.registration,
       fleetNumber: e.vehicle.fleetNumber,
       category: 'documentation',
@@ -142,7 +147,7 @@ export function buildMockDashboard(organisationId: string, period: DashboardPeri
       priority: 'medium',
       status: 'pending',
       actionLabel: 'Upload document',
-      actionPath: `${ROUTES.documents}?vehicle=${e.vehicleId}`,
+      actionPath: recordActionPath(e.vehicle.id, e.id),
     });
   }
 
@@ -152,7 +157,8 @@ export function buildMockDashboard(organisationId: string, period: DashboardPeri
     .sort((a, b) => a.daysRemaining - b.daysRemaining)
     .map((e) => ({
       id: `rn-${e.id}`,
-      vehicleId: e.vehicleId,
+      recordId: e.id,
+      vehicleId: e.vehicle.id,
       vehicleLabel: `${e.vehicle.make} ${e.vehicle.model}`,
       registration: e.vehicle.registration,
       fleetNumber: e.vehicle.fleetNumber,
@@ -206,32 +212,26 @@ export function buildMockDashboard(organisationId: string, period: DashboardPeri
     })
     .sort((a, b) => a.rate - b.rate);
 
-  // ---- Activity (synthetic audit feed) ----
-  const ar = createRandom(vehicles.length * 31);
-  const activityTemplates: { type: ActivityItem['type']; describe: (v: MockVehicle) => [string, string] }[] = [
-    { type: 'document_uploaded', describe: (v) => ['uploaded an insurance cover note for', `${v.fleetNumber} · ${v.registration}`] },
-    { type: 'renewal_completed', describe: (v) => ['recorded a vehicle licence renewal for', `${v.fleetNumber} · ${v.registration}`] },
-    { type: 'record_updated', describe: (v) => ['updated the roadworthiness record for', `${v.fleetNumber} · ${v.registration}`] },
-    { type: 'insurance_updated', describe: (v) => ['updated the insurance policy for', `${v.fleetNumber} · ${v.registration}`] },
-    { type: 'vehicle_created', describe: (v) => ['added a vehicle to the register:', `${v.fleetNumber} · ${v.make} ${v.model}`] },
-    { type: 'document_uploaded', describe: (v) => ['uploaded a permit document for', `${v.fleetNumber} · ${v.registration}`] },
-  ];
-  const roles = ['Compliance Manager', 'Fleet Manager', 'Compliance Manager', 'Finance Officer', 'Operations Manager'];
-  const activity: ActivityItem[] = Array.from({ length: 9 }, (_, i) => {
-    const tpl = ar.pick(activityTemplates);
-    const v = ar.pick(vehicles);
-    const [description, target] = tpl.describe(v);
-    const officerIdx = ar.int(0, COMPLIANCE_OFFICERS.length - 1);
-    return {
-      id: `act-${i}`,
-      type: tpl.type,
-      actor: COMPLIANCE_OFFICERS[officerIdx]!,
-      actorRole: roles[officerIdx]!,
-      description,
-      target,
-      occurredAt: new Date(now.getTime() - (i * 97 + ar.int(5, 80)) * 60000).toISOString(),
-    };
-  });
+  // ---- Activity (latest audit events) ----
+  const ACTIVITY_TYPE: Record<AuditEvent['action'], ActivityItem['type']> = {
+    created: 'vehicle_created',
+    renewed: 'renewal_completed',
+    document_uploaded: 'document_uploaded',
+    updated: 'record_updated',
+    verified: 'record_updated',
+    assigned: 'record_updated',
+    unassigned: 'record_updated',
+    status_changed: 'record_updated',
+  };
+  const activity: ActivityItem[] = ds.audit.slice(0, 9).map((e) => ({
+    id: e.id,
+    type: e.action === 'created' && e.entity === 'driver' ? 'user_invited' : ACTIVITY_TYPE[e.action],
+    actor: e.actor,
+    actorRole: e.actorRole,
+    description: e.summary,
+    target: auditTarget(ds, e),
+    occurredAt: e.at,
+  }));
 
   // ---- Insights: derived from the figures above ----
   const insights: Insight[] = [];
@@ -255,7 +255,7 @@ export function buildMockDashboard(organisationId: string, period: DashboardPeri
     });
   }
   const criticalOverdue = priorityActions.filter((p) => p.priority === 'critical');
-  const overdueVehicles = new Set(enriched.filter((e) => e.status === 'overdue').map((e) => e.vehicleId)).size;
+  const overdueVehicles = new Set(enriched.filter((e) => e.status === 'overdue').map((e) => e.vehicle.id)).size;
   if (overdueVehicles > 0) {
     insights.push({
       id: 'in-overdue',

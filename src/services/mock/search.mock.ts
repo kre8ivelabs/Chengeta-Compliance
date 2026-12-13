@@ -1,108 +1,104 @@
 import type { SearchResult } from '@/types/search';
 import { ROUTES } from '@/constants/routes';
-import { COMPLIANCE_CATEGORY_LABEL } from '@/constants/labels';
+import { COMPLIANCE_CATEGORY_LABEL, DOCUMENT_CATEGORY_LABEL } from '@/constants/labels';
 import { formatDate } from '@/utils/format';
-import { getMockFleet } from './data/fleet';
+import { getDataset } from './db';
 
 const PER_GROUP = 5;
 
 export function searchMockRecords(organisationId: string, query: string): SearchResult[] {
   const q = query.trim().toLowerCase();
   if (q.length < 2) return [];
-  const { vehicles, items } = getMockFleet(organisationId);
-  const results: SearchResult[] = [];
+  const ds = getDataset(organisationId);
   const match = (...fields: (string | null | undefined)[]) => fields.some((f) => f?.toLowerCase().includes(q));
+  const vehicleById = new Map(ds.vehicles.map((v) => [v.id, v]));
+  const driverById = new Map(ds.drivers.map((d) => [d.id, d]));
+  const results: SearchResult[] = [];
 
   results.push(
-    ...vehicles
-      .filter((v) => match(v.fleetNumber, v.registration, v.make, v.model, v.department))
+    ...ds.vehicles
+      .filter((v) => match(v.fleetNumber, v.registration, v.make, v.model, v.department, v.chassisNumber))
       .slice(0, PER_GROUP)
       .map<SearchResult>((v) => ({
         id: v.id,
         group: 'Vehicles',
         title: `${v.fleetNumber} · ${v.registration}`,
         subtitle: `${v.make} ${v.model} — ${v.department}`,
-        path: `${ROUTES.vehicles}?vehicle=${v.id}`,
+        path: `${ROUTES.vehicles}/${v.id}`,
+      })),
+    ...ds.drivers
+      .filter((d) => match(`${d.firstName} ${d.lastName}`, d.employeeNumber, d.licenceNumber))
+      .slice(0, PER_GROUP)
+      .map<SearchResult>((d) => ({
+        id: d.id,
+        group: 'Drivers',
+        title: `${d.firstName} ${d.lastName}`,
+        subtitle: `${d.employeeNumber} · ${d.department}`,
+        path: `${ROUTES.drivers}/${d.id}`,
       })),
   );
 
-  const drivers = [...new Set(vehicles.map((v) => v.driver).filter((d): d is string => !!d))];
-  results.push(
-    ...drivers
-      .filter((d) => match(d))
-      .slice(0, PER_GROUP)
-      .map<SearchResult>((d) => {
-        const v = vehicles.find((x) => x.driver === d)!;
-        return {
-          id: `drv-${d}`,
-          group: 'Drivers',
-          title: d,
-          subtitle: `Assigned to ${v.fleetNumber} · ${v.department}`,
-          path: `${ROUTES.drivers}?q=${encodeURIComponent(d)}`,
-        };
-      }),
-  );
-
-  const vehicleById = new Map(vehicles.map((v) => [v.id, v]));
-  const itemMatches = items.filter((it) => {
-    const v = vehicleById.get(it.vehicleId)!;
-    return match(v.fleetNumber, v.registration, COMPLIANCE_CATEGORY_LABEL[it.category]);
+  const current = ds.records.filter((r) => r.current && r.vehicleId);
+  const ownerOf = (vehicleId: string | null) => (vehicleId ? vehicleById.get(vehicleId) : undefined);
+  const recordMatch = current.filter((r) => {
+    const v = ownerOf(r.vehicleId);
+    return match(r.reference, r.details.policyNumber, r.details.insurer, v?.fleetNumber, v?.registration, COMPLIANCE_CATEGORY_LABEL[r.category]);
   });
 
   results.push(
-    ...itemMatches
-      .filter((it) => it.category === 'insurance')
+    ...recordMatch
+      .filter((r) => r.category === 'insurance')
       .slice(0, PER_GROUP)
-      .map<SearchResult>((it) => {
-        const v = vehicleById.get(it.vehicleId)!;
+      .map<SearchResult>((r) => {
+        const v = ownerOf(r.vehicleId)!;
         return {
-          id: `pol-${it.id}`,
+          id: `pol-${r.id}`,
           group: 'Insurance policies',
-          title: `Policy — ${v.fleetNumber}`,
-          subtitle: `Expires ${formatDate(it.expiryDate)}`,
-          path: `${ROUTES.insurance}?vehicle=${v.id}`,
+          title: `${r.details.policyNumber ?? r.reference} — ${v.fleetNumber}`,
+          subtitle: `${r.details.insurer ?? ''} · expires ${formatDate(r.expiryDate)}`,
+          path: `${ROUTES.vehicles}/${v.id}?tab=insurance`,
         };
       }),
-    ...itemMatches
-      .filter((it) => it.category === 'permit')
+    ...recordMatch
+      .filter((r) => r.category === 'permit')
       .slice(0, PER_GROUP)
-      .map<SearchResult>((it) => {
-        const v = vehicleById.get(it.vehicleId)!;
+      .map<SearchResult>((r) => {
+        const v = ownerOf(r.vehicleId)!;
         return {
-          id: `per-${it.id}`,
+          id: `per-${r.id}`,
           group: 'Permits',
-          title: `Operating permit — ${v.fleetNumber}`,
-          subtitle: `Expires ${formatDate(it.expiryDate)}`,
-          path: `${ROUTES.permits}?vehicle=${v.id}`,
+          title: `${r.details.permitType ?? 'Permit'} — ${v.fleetNumber}`,
+          subtitle: `${r.reference} · expires ${formatDate(r.expiryDate)}`,
+          path: `${ROUTES.vehicles}/${v.id}?tab=permits`,
         };
       }),
-    ...itemMatches
-      .filter((it) => it.hasDocument)
+    ...recordMatch
+      .filter((r) => r.category !== 'insurance' && r.category !== 'permit')
       .slice(0, PER_GROUP)
-      .map<SearchResult>((it) => {
-        const v = vehicleById.get(it.vehicleId)!;
+      .map<SearchResult>((r) => {
+        const v = ownerOf(r.vehicleId)!;
         return {
-          id: `doc-${it.id}`,
-          group: 'Documents',
-          title: `${COMPLIANCE_CATEGORY_LABEL[it.category]} document — ${v.fleetNumber}`,
-          subtitle: v.registration,
-          path: `${ROUTES.documents}?vehicle=${v.id}`,
-        };
-      }),
-    ...itemMatches
-      .filter((it) => it.category !== 'insurance' && it.category !== 'permit')
-      .slice(0, PER_GROUP)
-      .map<SearchResult>((it) => {
-        const v = vehicleById.get(it.vehicleId)!;
-        return {
-          id: `rec-${it.id}`,
+          id: `rec-${r.id}`,
           group: 'Compliance records',
-          title: `${COMPLIANCE_CATEGORY_LABEL[it.category]} — ${v.fleetNumber}`,
-          subtitle: `Expires ${formatDate(it.expiryDate)}`,
-          path: `${ROUTES.complianceProfiles}?vehicle=${v.id}`,
+          title: `${COMPLIANCE_CATEGORY_LABEL[r.category]} — ${v.fleetNumber}`,
+          subtitle: `${r.reference} · expires ${formatDate(r.expiryDate)}`,
+          path: `${ROUTES.complianceProfiles}/${v.id}`,
         };
       }),
+    ...ds.documents
+      .filter((d) => {
+        const v = ownerOf(d.vehicleId);
+        const dr = d.driverId ? driverById.get(d.driverId) : undefined;
+        return match(d.name, v?.fleetNumber, v?.registration, dr ? `${dr.firstName} ${dr.lastName}` : null);
+      })
+      .slice(0, PER_GROUP)
+      .map<SearchResult>((d) => ({
+        id: d.id,
+        group: 'Documents',
+        title: d.name,
+        subtitle: DOCUMENT_CATEGORY_LABEL[d.category],
+        path: d.vehicleId ? `${ROUTES.vehicles}/${d.vehicleId}?tab=documents` : `${ROUTES.drivers}/${d.driverId}?tab=documents`,
+      })),
   );
-
   return results;
 }
