@@ -1,0 +1,76 @@
+import { env } from '@/config/env';
+import type { ApiErrorBody } from '@/types/api';
+import { ApiError } from './errors';
+
+type Query = Record<string, string | number | boolean | undefined>;
+
+interface RequestOptions {
+  query?: Query;
+  body?: unknown;
+  signal?: AbortSignal;
+  headers?: Record<string, string>;
+}
+
+/** Listeners notified when the backend reports an expired session (HTTP 401). */
+const unauthorisedListeners = new Set<() => void>();
+export function onUnauthorised(listener: () => void): () => void {
+  unauthorisedListeners.add(listener);
+  return () => unauthorisedListeners.delete(listener);
+}
+
+let activeOrganisationId: string | null = null;
+/**
+ * The selected organisation is sent as a hint header. The backend MUST still
+ * verify the user's membership — this header is never an authorisation boundary.
+ */
+export function setActiveOrganisation(id: string | null): void {
+  activeOrganisationId = id;
+}
+
+function buildUrl(path: string, query?: Query): string {
+  const base = env.apiBaseUrl.replace(/\/$/, '');
+  const url = new URL(`${base}${path}`, window.location.origin);
+  if (query) {
+    for (const [k, v] of Object.entries(query)) {
+      if (v !== undefined) url.searchParams.set(k, String(v));
+    }
+  }
+  return url.toString();
+}
+
+async function request<T>(method: string, path: string, opts: RequestOptions = {}): Promise<T> {
+  const headers: Record<string, string> = { Accept: 'application/json', ...opts.headers };
+  if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
+  if (activeOrganisationId) headers['X-Organisation-Id'] = activeOrganisationId;
+
+  const res = await fetch(buildUrl(path, opts.query), {
+    method,
+    headers,
+    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    // Session is carried in an httpOnly, Secure, SameSite cookie set by the API.
+    credentials: 'include',
+    signal: opts.signal,
+  });
+
+  if (!res.ok) {
+    let body: ApiErrorBody = { code: 'http_error', message: `Request failed (${res.status})` };
+    try {
+      body = (await res.json()) as ApiErrorBody;
+    } catch {
+      /* non-JSON error body */
+    }
+    if (res.status === 401) unauthorisedListeners.forEach((l) => l());
+    throw new ApiError(res.status, body);
+  }
+
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}
+
+export const apiClient = {
+  get: <T>(path: string, opts?: Omit<RequestOptions, 'body'>) => request<T>('GET', path, opts),
+  post: <T>(path: string, body?: unknown, opts?: RequestOptions) => request<T>('POST', path, { ...opts, body }),
+  put: <T>(path: string, body?: unknown, opts?: RequestOptions) => request<T>('PUT', path, { ...opts, body }),
+  patch: <T>(path: string, body?: unknown, opts?: RequestOptions) => request<T>('PATCH', path, { ...opts, body }),
+  delete: <T>(path: string, opts?: RequestOptions) => request<T>('DELETE', path, opts),
+};

@@ -1,0 +1,38 @@
+{
+  "name": "chengeta-compliance",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "CHENGETA Compliance — enterprise vehicle compliance management frontend (CHENGETA TECHNOLOGIES)",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "typecheck": "tsc -b",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.3.2",
+    "@hookform/resolvers": "^7.0.15",
+    "@tanstack/react-query": "^5.108.7",
+    "@tanstack/react-table": "^8.21.3",
+    "clsx": "^2.1.1",
+    "lucide-react": "^1.91.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-hook-form": "^7.93.0",
+    "react-router": "^7.18.7",
+    "recharts": "^3.11.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "autoprefixer": "^10.7.1",
+    "postcss": "^8.5.35",
+    "tailwindcss": "^3.4.19",
+    "typescript": "5.9",
+    "vite": "^8.4.2"
+  }
+}

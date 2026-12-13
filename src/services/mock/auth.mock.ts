@@ -1,0 +1,107 @@
+import type { AuthService } from '@/services/auth/authService';
+import type { AuthUser, Session } from '@/types/auth';
+import { ApiError } from '@/services/api/errors';
+import { mockDelay } from './delay';
+import { MOCK_ORGANISATIONS } from './data/organisations';
+
+/**
+ * DEMONSTRATION AUTHENTICATION — no credentials are stored or checked against
+ * a user directory. Any well-formed email with a password of 8+ characters
+ * starts a demonstration session. The session marker lives in web storage
+ * only because there is no server; the real service uses httpOnly cookies.
+ */
+const STORAGE_KEY = 'chengeta.demo.session';
+const SESSION_HOURS = 8;
+
+function titleCase(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
+}
+
+function userFromEmail(email: string): AuthUser {
+  const local = email.split('@')[0] ?? 'user';
+  const parts = local.split(/[._-]+/).filter(Boolean);
+  const isPlatform = parts[0]?.toLowerCase() === 'platform';
+  const nameParts = isPlatform ? parts.slice(1) : parts;
+  return {
+    id: 'usr-demo-001',
+    firstName: titleCase(nameParts[0] ?? 'Demo'),
+    lastName: titleCase(nameParts[1] ?? 'User'),
+    email,
+    jobTitle: isPlatform ? 'Platform Administrator' : 'Compliance Manager',
+    role: 'organisation_admin',
+    platformRole: isPlatform ? 'platform_admin' : undefined,
+    organisationIds: MOCK_ORGANISATIONS.map((o) => o.id),
+    lastSignInAt: new Date().toISOString(),
+  };
+}
+
+function readStored(): Session | null {
+  const raw = window.sessionStorage.getItem(STORAGE_KEY) ?? window.localStorage.getItem(STORAGE_KEY);
+  if (!raw) return null;
+  try {
+    const session = JSON.parse(raw) as Session;
+    if (new Date(session.expiresAt).getTime() < Date.now()) {
+      clearStored();
+      return null;
+    }
+    return session;
+  } catch {
+    clearStored();
+    return null;
+  }
+}
+
+function clearStored(): void {
+  window.sessionStorage.removeItem(STORAGE_KEY);
+  window.localStorage.removeItem(STORAGE_KEY);
+}
+
+export const mockAuthService: AuthService = {
+  async getSession() {
+    return mockDelay(readStored(), 120);
+  },
+  async login({ email, password, rememberMe }) {
+    await mockDelay(null, 650);
+    if (password.length < 8) {
+      throw new ApiError(401, { code: 'invalid_credentials', message: 'The email address or password is incorrect.' });
+    }
+    const session: Session = {
+      user: userFromEmail(email.trim().toLowerCase()),
+      expiresAt: new Date(Date.now() + SESSION_HOURS * 3_600_000).toISOString(),
+    };
+    clearStored();
+    (rememberMe ? window.localStorage : window.sessionStorage).setItem(STORAGE_KEY, JSON.stringify(session));
+    return session;
+  },
+  async logout() {
+    clearStored();
+    await mockDelay(null, 200);
+  },
+  async requestPasswordReset() {
+    // Always resolves so the UI never reveals whether an account exists.
+    await mockDelay(null, 600);
+  },
+  async resetPassword({ token }) {
+    await mockDelay(null, 600);
+    if (!token) throw new ApiError(400, { code: 'invalid_token', message: 'This reset link is invalid or has expired.' });
+  },
+  async getInvitation(token) {
+    await mockDelay(null, 400);
+    if (!token) throw new ApiError(404, { code: 'invitation_not_found', message: 'This invitation is invalid or has expired.' });
+    return {
+      token,
+      email: 'invited.user@example.com',
+      organisationName: MOCK_ORGANISATIONS[0]!.name,
+      role: 'fleet_manager',
+      invitedBy: 'Rumbidzai Chikwanha',
+      expiresAt: new Date(Date.now() + 5 * 86_400_000).toISOString(),
+    };
+  },
+  async acceptInvitation() {
+    await mockDelay(null, 700);
+  },
+  async activateAccount(token) {
+    await mockDelay(null, 900);
+    if (!token) throw new ApiError(400, { code: 'invalid_token', message: 'This activation link is invalid or has expired.' });
+  },
+};
