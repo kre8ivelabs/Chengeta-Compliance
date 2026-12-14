@@ -12,12 +12,12 @@ import { ComplianceScoreCard } from '@/features/compliance/components/Compliance
 import { OutstandingList } from '@/features/compliance/components/OutstandingList';
 import { RecordsTable } from '@/features/compliance/components/RecordsTable';
 import type { RecordTarget } from '@/features/compliance/components/UpdateRecordModal';
-import { outstandingRequirements, statusCounts } from '@/features/compliance/utils';
+import { outstandingRequirements } from '@/features/compliance/utils';
 import { usePermission } from '@/hooks/usePermission';
 import { ROUTES } from '@/constants/routes';
-import { INSPECTION_OUTCOME_LABEL, PAYMENT_STATUS_LABEL } from '@/constants/labels';
+import { INSPECTION_OUTCOME_LABEL, PAYMENT_STATUS_LABEL, VERIFICATION_LABEL } from '@/constants/labels';
 import type { ComplianceCategory } from '@/types/compliance';
-import type { VehicleSummary } from '@/types/fleet';
+import type { SubjectEvaluation, VehicleSummary } from '@/types/fleet';
 import type { AuditEvent, ComplianceRecordView } from '@/types/records';
 import { formatCurrency, formatDate, formatDateTime } from '@/utils/format';
 import { CategoryRecordsTab } from './CategoryRecordsTab';
@@ -26,13 +26,14 @@ interface TabProps {
   vehicle: VehicleSummary;
   records?: ComplianceRecordView[];
   required: ComplianceCategory[];
+  evaluation?: SubjectEvaluation;
   onUpdate: (t: RecordTarget) => void;
 }
 
-export function OverviewTab({ vehicle, records, required, onUpdate, activity, onChangeDriver }: TabProps & { activity?: AuditEvent[]; onChangeDriver: () => void }) {
+export function OverviewTab({ vehicle, records, evaluation, onUpdate, activity, onChangeDriver }: TabProps & { activity?: AuditEvent[]; onChangeDriver: () => void }) {
   const canAssign = usePermission('drivers:assign');
   const current = useMemo(() => (records ?? []).filter((r) => r.current), [records]);
-  const outstanding = useMemo(() => outstandingRequirements(current, required), [current, required]);
+  const outstanding = useMemo(() => outstandingRequirements(evaluation, current), [evaluation, current]);
   return (
     <div className="grid items-start gap-5 xl:grid-cols-3">
       <div className="space-y-5 xl:col-span-2">
@@ -109,14 +110,14 @@ export function OverviewTab({ vehicle, records, required, onUpdate, activity, on
             }
           />
           <CardBody className="space-y-5">
-            {records ? (
-              <ComplianceScoreCard score={vehicle.complianceScore} status={vehicle.complianceStatus} counts={statusCounts(current)} />
+            {evaluation ? (
+              <ComplianceScoreCard score={evaluation.score} status={evaluation.status} counts={evaluation.counts} />
             ) : (
               <Skeleton className="h-20" />
             )}
             <div>
               <h3 className="mb-2 text-2xs font-semibold uppercase tracking-[0.06em] text-ink-secondary">Needs attention</h3>
-              {records ? <OutstandingList items={outstanding.slice(0, 5)} onUpdate={onUpdate} vehicleId={vehicle.id} /> : <Skeleton className="h-24" />}
+              {records && evaluation ? <OutstandingList items={outstanding.slice(0, 5)} onUpdate={onUpdate} vehicleId={vehicle.id} /> : <Skeleton className="h-24" />}
             </div>
           </CardBody>
         </Card>
@@ -131,18 +132,18 @@ export function OverviewTab({ vehicle, records, required, onUpdate, activity, on
   );
 }
 
-export function ComplianceTab({ vehicle, records, required, onUpdate }: TabProps) {
+export function ComplianceTab({ vehicle, records, required, evaluation, onUpdate }: TabProps) {
   const current = useMemo(() => (records ?? []).filter((r) => r.current), [records]);
-  const outstanding = useMemo(() => outstandingRequirements(current, required), [current, required]);
+  const outstanding = useMemo(() => outstandingRequirements(evaluation, current), [evaluation, current]);
   return (
     <div className="space-y-5">
       <Card>
-        <CardHeader title="Current compliance records" subtitle={`${current.length} of ${required.length} required records on file`} />
+        <CardHeader title="Current compliance records" subtitle={`${required.filter((c) => current.some((r) => r.category === c)).length} of ${required.length} required records on file`} />
         <RecordsTable records={current} loading={!records} caption={`Compliance records for ${vehicle.fleetNumber}`} onUpdate={(r) => onUpdate({ record: r })} />
       </Card>
       <Card>
         <CardHeader title="Outstanding requirements" />
-        <CardBody>{records ? <OutstandingList items={outstanding} onUpdate={onUpdate} vehicleId={vehicle.id} /> : <Skeleton className="h-24" />}</CardBody>
+        <CardBody>{records && evaluation ? <OutstandingList items={outstanding} onUpdate={onUpdate} vehicleId={vehicle.id} /> : <Skeleton className="h-24" />}</CardBody>
       </Card>
     </div>
   );
@@ -184,7 +185,7 @@ export function InsuranceTab({ vehicle, records, required, onUpdate }: TabProps)
         { label: 'Cover type', value: r.details.coverType },
         { label: 'Premium', value: money(r.details.premium) },
         { label: 'Payment status', value: r.details.paymentStatus && PAYMENT_STATUS_LABEL[r.details.paymentStatus] },
-        { label: 'Verified', value: r.verified ? 'Yes' : 'Pending verification' },
+        { label: 'Verification', value: VERIFICATION_LABEL[r.verification] + (r.rejectionReason ? ` — ${r.rejectionReason}` : '') },
         { label: 'Recorded by', value: r.officer },
       ]}
     />
@@ -209,7 +210,7 @@ export function InspectionsTab({ vehicle, records, required, onUpdate }: TabProp
         { label: 'Issued by', value: r.issuer },
         { label: 'Inspection date', value: formatDate(r.issueDate) },
         { label: 'Next inspection due', value: formatDate(r.expiryDate) },
-        { label: 'Verified', value: r.verified ? 'Yes' : 'Pending verification' },
+        { label: 'Verification', value: VERIFICATION_LABEL[r.verification] + (r.rejectionReason ? ` — ${r.rejectionReason}` : '') },
       ]}
     />
   );
@@ -232,7 +233,7 @@ export function PermitsTab({ vehicle, records, required, onUpdate }: TabProps) {
         { label: 'Issue date', value: formatDate(r.issueDate) },
         { label: 'Expiry date', value: formatDate(r.expiryDate) },
         { label: 'Amount paid', value: money(r.details.amount) },
-        { label: 'Verified', value: r.verified ? 'Yes' : 'Pending verification' },
+        { label: 'Verification', value: VERIFICATION_LABEL[r.verification] + (r.rejectionReason ? ` — ${r.rejectionReason}` : '') },
       ]}
     />
   );

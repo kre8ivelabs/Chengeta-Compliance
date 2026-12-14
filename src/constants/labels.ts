@@ -1,4 +1,4 @@
-import type { ComplianceCategory, ComplianceStatus, OperationalStatus, Priority } from '@/types/compliance';
+import type { ComplianceCategory, ComplianceStatus, OperationalStatus, Priority, RequirementLevel, VerificationStatus } from '@/types/compliance';
 import type { OrganisationRole } from '@/types/auth';
 import type { DriverStatus, LicenceClass } from '@/types/fleet';
 import type { DocumentCategory, InspectionOutcome, PaymentStatus } from '@/types/records';
@@ -6,9 +6,24 @@ import type { DocumentCategory, InspectionOutcome, PaymentStatus } from '@/types
 export const COMPLIANCE_STATUS_LABEL: Record<ComplianceStatus, string> = {
   compliant: 'Compliant',
   expiring: 'Expiring soon',
-  overdue: 'Overdue',
+  overdue: 'Expired',
+  missing: 'Missing',
   pending: 'Pending verification',
+  rejected: 'Rejected',
 };
+
+/** Longer form used where the non-compliant meaning must be explicit. */
+export const COMPLIANCE_STATUS_DESCRIPTION: Record<ComplianceStatus, string> = {
+  compliant: 'Valid and verified',
+  expiring: 'Valid, approaching expiry',
+  overdue: 'Non-compliant: expired',
+  missing: 'Non-compliant: required record missing',
+  pending: 'On file, awaiting verification',
+  rejected: 'Document rejected, correction needed',
+};
+
+export const REQUIREMENT_LEVEL_LABEL: Record<RequirementLevel, string> = { required: 'Required', optional: 'Optional', not_applicable: 'Not applicable' };
+export const VERIFICATION_LABEL: Record<VerificationStatus, string> = { pending: 'Pending verification', verified: 'Verified', rejected: 'Rejected' };
 
 export const COMPLIANCE_CATEGORY_LABEL: Record<ComplianceCategory, string> = {
   vehicle_licence: 'Vehicle licence',
@@ -16,6 +31,7 @@ export const COMPLIANCE_CATEGORY_LABEL: Record<ComplianceCategory, string> = {
   roadworthiness: 'Roadworthiness (VID)',
   permit: 'Operating permit',
   road_user_charge: 'Road user charge',
+  toll_card: 'Toll card',
   driver_licence: 'Driver licence',
   defensive_driving: 'Defensive driving certificate',
   medical_certificate: 'Medical certificate',

@@ -23,6 +23,7 @@ import { COMPLIANCE_STATUS_LABEL, DRIVER_STATUS_LABEL } from '@/constants/labels
 import type { ComplianceStatus } from '@/types/compliance';
 import type { DriverStatus, DriverSummary } from '@/types/fleet';
 import { downloadCsv } from '@/utils/csv';
+import { STATUS_SEVERITY } from '@/utils/compliance';
 import { distinctValues } from '@/utils/forms';
 import { toIsoDate } from '@/utils/dates';
 import { errorMessage } from '@/services/api/errors';
@@ -30,7 +31,6 @@ import { DriverFormModal } from '../components/DriverFormModal';
 import { ExpiryCell } from '../components/DriverCells';
 import { DRIVER_STATUS_TONE } from '../constants';
 
-const SEVERITY: Record<ComplianceStatus, number> = { overdue: 0, expiring: 1, pending: 2, compliant: 3 };
 
 export default function DriversPage() {
   const navigate = useNavigate();
@@ -165,7 +165,7 @@ export default function DriversPage() {
       {
         accessorKey: 'complianceStatus',
         header: 'Compliance',
-        sortingFn: (a, b) => SEVERITY[a.original.complianceStatus] - SEVERITY[b.original.complianceStatus],
+        sortingFn: (a, b) => STATUS_SEVERITY[a.original.complianceStatus] - STATUS_SEVERITY[b.original.complianceStatus],
         cell: ({ getValue }) => <StatusBadge status={getValue<ComplianceStatus>()} />,
       },
       {

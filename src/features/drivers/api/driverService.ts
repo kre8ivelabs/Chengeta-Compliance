@@ -1,7 +1,7 @@
 import { isDemonstrationMode } from '@/config/env';
 import { apiClient } from '@/services/api/client';
 import type { ApiResponse } from '@/types/api';
-import type { DriverInput, DriverSummary, NewDriverInput } from '@/types/fleet';
+import type { DriverInput, DriverSummary, NewDriverInput, SubjectEvaluation } from '@/types/fleet';
 import type { AuditEvent, ComplianceRecordView, DocumentMeta } from '@/types/records';
 import { mockDriverService } from '@/services/mock/fleet.mock';
 
@@ -15,6 +15,7 @@ export interface DriverService {
   records(orgId: string, id: string): Promise<ComplianceRecordView[]>;
   documents(orgId: string, id: string): Promise<DocumentMeta[]>;
   activity(orgId: string, id: string): Promise<AuditEvent[]>;
+  evaluation(orgId: string, id: string): Promise<SubjectEvaluation>;
 }
 
 const data = <T>(p: Promise<ApiResponse<T>>) => p.then((r) => r.data);
@@ -33,6 +34,7 @@ const httpDriverService: DriverService = {
   records: (_o, id) => data(apiClient.get(`/drivers/${id}/compliance-records`, { query: { includeHistory: true } })),
   documents: (_o, id) => data(apiClient.get(`/drivers/${id}/documents`)),
   activity: (_o, id) => data(apiClient.get(`/drivers/${id}/activity`)),
+  evaluation: (_o, id) => data(apiClient.get(`/drivers/${id}/evaluation`)),
 };
 
 export const driverService: DriverService = isDemonstrationMode ? mockDriverService : httpDriverService;

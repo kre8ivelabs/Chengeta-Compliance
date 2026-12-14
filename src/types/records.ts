@@ -1,4 +1,4 @@
-import type { ComplianceCategory, ComplianceStatus } from './compliance';
+import type { ComplianceCategory, ComplianceStatus, Currency, VerificationStatus } from './compliance';
 
 export type InspectionOutcome = 'pass' | 'fail' | 'conditional';
 export type PaymentStatus = 'paid' | 'outstanding' | 'part_paid';
@@ -16,6 +16,8 @@ export interface RecordDetails {
   permitType?: string;
   amount?: number;
   paymentReference?: string;
+  /** Currency of premium and amount. Amounts in different currencies are never added together. */
+  currency?: Currency;
 }
 
 /**
@@ -33,7 +35,11 @@ export interface ComplianceRecord {
   issuer: string;
   issueDate: string;
   expiryDate: string;
-  verified: boolean;
+  verification: VerificationStatus;
+  /** Set when verification is 'rejected'. */
+  rejectionReason?: string;
+  verifiedBy?: string;
+  verifiedAt?: string;
   officer: string;
   details: RecordDetails;
   current: boolean;
@@ -97,6 +103,15 @@ export interface DocumentMeta {
   recordId: string | null;
   expiryDate: string | null;
   version: number;
+  /** Review is separate from upload: a new document is always 'pending'. */
+  reviewStatus: VerificationStatus;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  rejectionReason?: string;
+  /** Result of the malware scan hook. 'not_configured' when no scanner is connected. */
+  scanStatus: 'clean' | 'pending' | 'not_configured' | 'infected';
+  /** Soft deletion under the retention policy. Deleted documents are hidden but kept for audit. */
+  deletedAt?: string;
 }
 
 export interface DocumentUploadInput {
@@ -116,12 +131,51 @@ export type AuditAction =
   | 'document_uploaded'
   | 'assigned'
   | 'unassigned'
-  | 'status_changed';
+  | 'status_changed'
+  | 'rejected'
+  | 'document_downloaded'
+  | 'document_deleted'
+  | 'exported'
+  | 'acknowledged'
+  | 'resolved'
+  | 'escalated'
+  | 'commented'
+  | 'imported'
+  | 'settings_changed'
+  | 'user_invited'
+  | 'role_changed'
+  | 'user_deactivated'
+  | 'integration_synced'
+  | 'integration_updated'
+  | 'subscription_changed'
+  | 'payment_recorded'
+  | 'support_access_requested'
+  | 'support_access_granted'
+  | 'support_access_revoked';
+
+export type AuditEntity =
+  | 'vehicle'
+  | 'driver'
+  | 'record'
+  | 'document'
+  | 'alert'
+  | 'claim'
+  | 'transaction'
+  | 'toll_account'
+  | 'inspection'
+  | 'settings'
+  | 'user'
+  | 'integration'
+  | 'subscription'
+  | 'invoice'
+  | 'ticket'
+  | 'report'
+  | 'organisation';
 
 export interface AuditEvent {
   id: string;
   organisationId: string;
-  entity: 'vehicle' | 'driver' | 'record' | 'document';
+  entity: AuditEntity;
   entityId: string;
   vehicleId: string | null;
   driverId: string | null;

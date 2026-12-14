@@ -14,13 +14,12 @@ import { AuditTimeline } from '@/components/ui/AuditTimeline';
 import { CardBody, CardHeader } from '@/components/ui/Card';
 import { DocumentsPanel } from '@/features/documents/components/DocumentsPanel';
 import { UpdateRecordModal, type RecordTarget } from '@/features/compliance/components/UpdateRecordModal';
-import { useVehicle, useVehicleActivity, useVehicleDocuments, useVehicleRecords } from '@/hooks/useFleetQueries';
+import { useVehicle, useVehicleActivity, useVehicleDocuments, useVehicleEvaluation, useVehicleRecords } from '@/hooks/useFleetQueries';
 import { usePermission } from '@/hooks/usePermission';
 import { usePageCrumb } from '@/hooks/usePageCrumb';
 import { useTabParam } from '@/hooks/useTabParam';
 import { isDemonstrationMode } from '@/config/env';
 import { ROUTES } from '@/constants/routes';
-import { requiredVehicleCategories } from '@/constants/requirements';
 import { ApiError, errorMessage } from '@/services/api/errors';
 import { VehicleFormModal } from '../components/VehicleFormModal';
 import { AssignDriverModal } from '../components/AssignDriverModal';
@@ -52,7 +51,8 @@ export default function VehicleProfilePage() {
   const v = vehicle.data;
   usePageCrumb(v?.fleetNumber);
 
-  const required = useMemo(() => (v ? requiredVehicleCategories(v.type) : []), [v]);
+  const evaluation = useVehicleEvaluation(vehicleId);
+  const required = useMemo(() => (evaluation.data?.items ?? []).filter((i) => i.level === 'required').map((i) => i.category), [evaluation.data]);
 
   if (vehicle.isLoading) {
     return (
@@ -80,7 +80,7 @@ export default function VehicleProfilePage() {
   }
 
   const subject = `${v.fleetNumber} · ${v.registration}`;
-  const tabProps = { vehicle: v, records: records.data, required, onUpdate: setTarget };
+  const tabProps = { vehicle: v, records: records.data, required, evaluation: evaluation.data, onUpdate: setTarget };
   const docCount = documents.data?.length;
 
   return (

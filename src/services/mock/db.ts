@@ -1,12 +1,14 @@
-import type { ComplianceStatus } from '@/types/compliance';
+import type { ComplianceCategory } from '@/types/compliance';
 import { VEHICLE_CATEGORIES, DRIVER_CATEGORIES } from '@/types/compliance';
-import type { ComplianceProfileSummary, Driver, DriverSummary, Vehicle, VehicleSummary } from '@/types/fleet';
+import type { ComplianceProfileSummary, Driver, DriverSummary, SubjectEvaluation, Vehicle, VehicleSummary } from '@/types/fleet';
 import type { AuditEvent, ComplianceRecord, ComplianceRecordView } from '@/types/records';
-import { ROLE_LABEL } from '@/constants/labels';
-import { complianceScore, deriveItemStatus, worstStatus } from '@/utils/compliance';
-import { daysBetween } from '@/utils/dates';
+import { COMPLIANCE_CATEGORY_LABEL, ROLE_LABEL } from '@/constants/labels';
+import { daysUntil, driverRequirementLevels, evaluate, recordStatus, vehicleRequirementLevels, type Evaluation } from '@/domain/compliance';
 import { generateDataset, type MockDataset } from './data/generate';
 import { readMockSession } from './auth.mock';
+import { ApiError } from '@/services/api/errors';
+import { roleHas, type Permission } from '@/domain/permissions';
+import type { OrganisationRole } from '@/types/auth';
 
 /**
  * In-memory demonstration database, one dataset per organisation.
@@ -46,15 +48,19 @@ export function recordAudit(organisationId: string, e: Omit<AuditEvent, 'id' | '
   });
 }
 
-// ---------- derived views ----------
+// ---------- derived views (compliance engine) ----------
+
+export function policyOf(ds: MockDataset) {
+  return ds.settings.policy;
+}
 
 export function viewRecord(ds: MockDataset, rec: ComplianceRecord, now = new Date()): ComplianceRecordView {
-  const daysRemaining = daysBetween(now, new Date(rec.expiryDate));
+  const daysRemaining = daysUntil(rec.expiryDate, now);
   return {
     ...rec,
     daysRemaining,
-    status: deriveItemStatus(daysRemaining, rec.verified),
-    documentCount: ds.documents.filter((d) => d.recordId === rec.id).length,
+    status: recordStatus(daysRemaining, rec.verification, policyOf(ds).expiringWindowDays),
+    documentCount: ds.documents.filter((d) => d.recordId === rec.id && !d.deletedAt).length,
   };
 }
 
@@ -70,22 +76,47 @@ export function currentDriverRecords(ds: MockDataset, driverId: string): Complia
     .map((r) => viewRecord(ds, r));
 }
 
+const label = (c: ComplianceCategory) => COMPLIANCE_CATEGORY_LABEL[c];
+
+export function evaluateVehicle(ds: MockDataset, v: Vehicle, now = new Date()): Evaluation<ComplianceRecordView> {
+  const levels = vehicleRequirementLevels(policyOf(ds), v.type, v.requirementOverrides);
+  return evaluate(currentVehicleRecords(ds, v.id), levels, policyOf(ds), now, label);
+}
+
+export function evaluateDriver(ds: MockDataset, d: Driver, now = new Date()): Evaluation<ComplianceRecordView> {
+  const levels = driverRequirementLevels(policyOf(ds), d.licenceClasses);
+  return evaluate(currentDriverRecords(ds, d.id), levels, policyOf(ds), now, label);
+}
+
+export function toEvaluationView(e: Evaluation<ComplianceRecordView>): SubjectEvaluation {
+  return {
+    score: e.score,
+    status: e.status,
+    risk: e.risk,
+    riskReasons: e.riskReasons,
+    counts: e.counts,
+    items: e.items.map(({ records, ...rest }) => ({ ...rest, recordIds: records.map((r) => r.id) })),
+  };
+}
+
 export function driverName(d: Driver | undefined): string | null {
   return d ? `${d.firstName} ${d.lastName}` : null;
 }
 
 export function summariseVehicle(ds: MockDataset, v: Vehicle): VehicleSummary {
-  const recs = currentVehicleRecords(ds, v.id);
+  const e = evaluateVehicle(ds, v);
   return {
     ...v,
     driverName: driverName(ds.drivers.find((d) => d.id === v.driverId)),
-    complianceStatus: recs.length ? worstStatus(recs.map((r) => r.status)) : 'pending',
-    complianceScore: complianceScore(recs),
+    complianceStatus: e.status,
+    complianceScore: e.score,
+    risk: e.risk,
   };
 }
 
 export function summariseDriver(ds: MockDataset, d: Driver): DriverSummary {
   const recs = currentDriverRecords(ds, d.id);
+  const e = evaluateDriver(ds, d);
   const expiry = (c: string) => recs.find((r) => r.category === c)?.expiryDate ?? null;
   return {
     ...d,
@@ -96,14 +127,15 @@ export function summariseDriver(ds: MockDataset, d: Driver): DriverSummary {
     assignedVehicles: ds.vehicles
       .filter((v) => v.driverId === d.id)
       .map((v) => ({ id: v.id, fleetNumber: v.fleetNumber, registration: v.registration })),
-    complianceStatus: recs.length ? worstStatus(recs.map((r) => r.status)) : 'pending',
+    complianceStatus: e.status,
+    complianceScore: e.score,
+    risk: e.risk,
   };
 }
 
 export function profileSummary(ds: MockDataset, v: Vehicle): ComplianceProfileSummary {
-  const recs = currentVehicleRecords(ds, v.id);
-  const counts: Record<ComplianceStatus, number> = { compliant: 0, expiring: 0, overdue: 0, pending: 0 };
-  recs.forEach((r) => counts[r.status]++);
+  const e = evaluateVehicle(ds, v);
+  const recs = e.items.flatMap((i) => (i.scored ? i.records : []));
   const next = [...recs].sort((a, b) => a.daysRemaining - b.daysRemaining)[0];
   const lastUpdated = [v.updatedAt, ...recs.map((r) => r.updatedAt)].sort().at(-1) ?? v.updatedAt;
   return {
@@ -111,11 +143,14 @@ export function profileSummary(ds: MockDataset, v: Vehicle): ComplianceProfileSu
     fleetNumber: v.fleetNumber,
     registration: v.registration,
     vehicleLabel: `${v.make} ${v.model}`,
+    vehicleType: v.type,
     department: v.department,
-    score: complianceScore(recs),
-    status: recs.length ? worstStatus(recs.map((r) => r.status)) : 'pending',
-    counts,
+    score: e.score,
+    status: e.status,
+    risk: e.risk,
+    counts: e.counts,
     missingDocuments: recs.filter((r) => r.documentCount === 0).length,
+    missingRequirements: e.counts.missing,
     nextExpiry: next ? { category: next.category, date: next.expiryDate, daysRemaining: next.daysRemaining } : null,
     lastUpdated,
   };
@@ -132,4 +167,58 @@ export function auditTarget(ds: MockDataset, e: AuditEvent): string {
     if (d) return `${d.firstName} ${d.lastName} (${d.employeeNumber})`;
   }
   return '';
+}
+
+// ---------- permissions (the mock stands in for the API, so it enforces them too) ----------
+
+export function currentRole(): OrganisationRole | null {
+  return readMockSession()?.user.role ?? null;
+}
+
+/** Throws 403 like the API would. The UI hides these actions; this is the backstop. */
+export function requirePermission(permission: Permission): void {
+  if (!roleHas(currentRole(), permission)) {
+    throw new ApiError(403, { code: 'forbidden', message: 'Your role does not allow this action.' });
+  }
+}
+
+// ---------- verification (records and their documents move together) ----------
+
+/**
+ * Records a verification decision on a record and every document attached to
+ * it. Verification is never implied by upload; it is an explicit decision by
+ * someone with compliance:verify.
+ */
+export function applyVerification(
+  orgId: string,
+  rec: ComplianceRecord,
+  decision: 'verified' | 'rejected',
+  reason?: string,
+): void {
+  requirePermission('compliance:verify');
+  const ds = getDataset(orgId);
+  const actor = currentActor().name;
+  const at = new Date().toISOString();
+  const before = rec.verification;
+  rec.verification = decision;
+  rec.verifiedBy = actor;
+  rec.verifiedAt = at;
+  rec.rejectionReason = decision === 'rejected' ? reason : undefined;
+  rec.updatedAt = at;
+  for (const doc of ds.documents.filter((d) => d.recordId === rec.id && !d.deletedAt)) {
+    doc.reviewStatus = decision;
+    doc.reviewedBy = actor;
+    doc.reviewedAt = at;
+    doc.rejectionReason = rec.rejectionReason;
+  }
+  const label = COMPLIANCE_CATEGORY_LABEL[rec.category].toLowerCase();
+  recordAudit(orgId, {
+    entity: 'record',
+    entityId: rec.id,
+    vehicleId: rec.vehicleId,
+    driverId: rec.driverId,
+    action: decision === 'verified' ? 'verified' : 'rejected',
+    summary: decision === 'verified' ? `verified the ${label} for` : `rejected the ${label} document for`,
+    changes: [{ field: 'Verification', from: before, to: decision === 'rejected' && reason ? `rejected: ${reason}` : decision }],
+  });
 }

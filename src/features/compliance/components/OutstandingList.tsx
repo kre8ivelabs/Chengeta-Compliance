@@ -1,10 +1,11 @@
-import { CircleCheck, Plus, RefreshCw } from 'lucide-react';
+import { CircleCheck, Plus, RefreshCw, ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { CATEGORY_ICON } from '@/constants/categoryIcons';
 import { usePermission } from '@/hooks/usePermission';
 import { cn } from '@/utils/cn';
 import type { OutstandingItem } from '../utils';
 import type { RecordTarget } from './UpdateRecordModal';
+import type { ComplianceRecordView } from '@/types/records';
 
 const TONE = {
   danger: 'bg-danger-soft text-danger-text',
@@ -17,10 +18,13 @@ interface OutstandingListProps {
   onUpdate: (t: RecordTarget) => void;
   vehicleId?: string | null;
   driverId?: string | null;
+  /** Opens the verification review; shown to users with compliance:verify. */
+  onReview?: (record: ComplianceRecordView) => void;
 }
 
-export function OutstandingList({ items, onUpdate, vehicleId = null, driverId = null }: OutstandingListProps) {
+export function OutstandingList({ items, onUpdate, onReview, vehicleId = null, driverId = null }: OutstandingListProps) {
   const canUpdate = usePermission('compliance:update');
+  const canVerify = usePermission('compliance:verify');
   if (items.length === 0) {
     return (
       <p className="flex items-center gap-2 rounded-lg bg-success-soft px-3.5 py-3 text-xs font-medium text-success-text">
@@ -41,7 +45,11 @@ export function OutstandingList({ items, onUpdate, vehicleId = null, driverId = 
               <p className="text-sm font-medium text-ink">{it.title}</p>
               <p className="text-2xs text-ink-secondary">{it.detail}</p>
             </div>
-            {canUpdate && (
+            {it.needsReview && it.record && canVerify && onReview ? (
+              <Button size="sm" variant="secondary" leadingIcon={<ShieldCheck className="h-3.5 w-3.5" />} onClick={() => onReview(it.record!)}>
+                Review
+              </Button>
+            ) : canUpdate && (
               <Button
                 size="sm"
                 variant="secondary"

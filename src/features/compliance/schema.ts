@@ -78,7 +78,7 @@ export function defaultRecordValues(record: ComplianceRecordView, mode: RecordUp
     paymentReference: mode === 'renewal' ? '' : (d.paymentReference ?? ''),
   };
   if (mode === 'correction') {
-    return { mode, reference: record.reference, issuer: record.issuer, issueDate: record.issueDate, expiryDate: record.expiryDate, verified: record.verified, ...base };
+    return { mode, reference: record.reference, issuer: record.issuer, issueDate: record.issueDate, expiryDate: record.expiryDate, verified: record.verification === 'verified', ...base };
   }
   // A renewal starts the new period from the later of today or the current expiry.
   const startIso = record.expiryDate > toIsoDate(today) ? record.expiryDate : toIsoDate(today);

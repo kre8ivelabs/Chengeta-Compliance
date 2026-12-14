@@ -38,10 +38,23 @@ function buildUrl(path: string, query?: Query): string {
   return url.toString();
 }
 
+/**
+ * Headers sent on every API call. X-Requested-With lets the API reject
+ * cross-site form posts (CSRF defence alongside SameSite cookies).
+ */
+export function baseHeaders(): Record<string, string> {
+  const h: Record<string, string> = { Accept: 'application/json', 'X-Requested-With': 'chengeta-web' };
+  if (activeOrganisationId) h['X-Organisation-Id'] = activeOrganisationId;
+  return h;
+}
+
+export function apiUrl(path: string): string {
+  return buildUrl(path);
+}
+
 async function request<T>(method: string, path: string, opts: RequestOptions = {}): Promise<T> {
-  const headers: Record<string, string> = { Accept: 'application/json', ...opts.headers };
+  const headers: Record<string, string> = { ...baseHeaders(), ...opts.headers };
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
-  if (activeOrganisationId) headers['X-Organisation-Id'] = activeOrganisationId;
 
   const res = await fetch(buildUrl(path, opts.query), {
     method,

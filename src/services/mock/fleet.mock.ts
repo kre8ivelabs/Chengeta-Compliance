@@ -1,11 +1,13 @@
 import type { OperationalStatus } from '@/types/compliance';
-import type { DriverInput, NewDriverInput, VehicleInput } from '@/types/fleet';
+import type { DriverInput, NewDriverInput, SubjectEvaluation, VehicleInput } from '@/types/fleet';
 import type { AuditEvent, ComplianceRecord, DocumentMeta, RecordCreateInput, RecordUpdateInput } from '@/types/records';
 import { ApiError } from '@/services/api/errors';
 import { COMPLIANCE_CATEGORY_LABEL, OPERATIONAL_STATUS_LABEL } from '@/constants/labels';
 import { toIsoDate } from '@/utils/dates';
 import { mockDelay } from './delay';
 import {
+  applyVerification,
+  requirePermission,
   currentActor,
   getDataset,
   newId,
@@ -14,6 +16,9 @@ import {
   summariseDriver,
   summariseVehicle,
   viewRecord,
+  evaluateVehicle,
+  evaluateDriver,
+  toEvaluationView,
 } from './db';
 import { VEHICLE_ISSUER } from './data/generate';
 
@@ -59,6 +64,7 @@ export const mockVehicleService = {
     return mockDelay(summariseVehicle(ds, v), 200);
   },
   async create(orgId: string, input: VehicleInput) {
+    requirePermission('vehicles:write');
     await mockDelay(null, 450);
     assertUniqueVehicle(orgId, input);
     const ds = getDataset(orgId);
@@ -69,6 +75,7 @@ export const mockVehicleService = {
     return summariseVehicle(ds, v);
   },
   async update(orgId: string, id: string, input: VehicleInput) {
+    requirePermission('vehicles:write');
     await mockDelay(null, 450);
     const ds = getDataset(orgId);
     const v = ds.vehicles.find((x) => x.id === id);
@@ -88,6 +95,7 @@ export const mockVehicleService = {
     return summariseVehicle(ds, v);
   },
   async bulkUpdateStatus(orgId: string, ids: string[], status: OperationalStatus) {
+    requirePermission('vehicles:write');
     await mockDelay(null, 400);
     const ds = getDataset(orgId);
     for (const v of ds.vehicles.filter((x) => ids.includes(x.id) && x.operationalStatus !== status)) {
@@ -111,6 +119,12 @@ export const mockVehicleService = {
   async documents(orgId: string, vehicleId: string) {
     const ds = getDataset(orgId);
     return mockDelay(ds.documents.filter((d) => d.vehicleId === vehicleId).sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt)), 200);
+  },
+  async evaluation(orgId: string, vehicleId: string): Promise<SubjectEvaluation> {
+    const ds = getDataset(orgId);
+    const v = ds.vehicles.find((x) => x.id === vehicleId);
+    if (!v) throw notFound('Vehicle');
+    return mockDelay(toEvaluationView(evaluateVehicle(ds, v)), 150);
   },
   async activity(orgId: string, vehicleId: string): Promise<AuditEvent[]> {
     const ds = getDataset(orgId);
@@ -138,6 +152,7 @@ export const mockDriverService = {
     return mockDelay(summariseDriver(ds, d), 200);
   },
   async create(orgId: string, input: NewDriverInput) {
+    requirePermission('drivers:write');
     await mockDelay(null, 450);
     const ds = getDataset(orgId);
     if (ds.drivers.some((d) => norm(d.employeeNumber) === norm(input.employeeNumber))) {
@@ -158,7 +173,7 @@ export const mockDriverService = {
         issuer,
         issueDate: toIsoDate(new Date()),
         expiryDate: expiry,
-        verified: false,
+        verification: 'pending',
         officer,
         details: {},
         current: true,
@@ -172,6 +187,7 @@ export const mockDriverService = {
     return summariseDriver(ds, d);
   },
   async update(orgId: string, id: string, input: DriverInput) {
+    requirePermission('drivers:write');
     await mockDelay(null, 400);
     const ds = getDataset(orgId);
     const d = ds.drivers.find((x) => x.id === id);
@@ -185,6 +201,7 @@ export const mockDriverService = {
     return summariseDriver(ds, d);
   },
   async assignVehicle(orgId: string, driverId: string, vehicleId: string) {
+    requirePermission('drivers:assign');
     await mockDelay(null, 350);
     const ds = getDataset(orgId);
     const v = ds.vehicles.find((x) => x.id === vehicleId);
@@ -198,6 +215,7 @@ export const mockDriverService = {
     recordAudit(orgId, { entity: 'vehicle', entityId: v.id, vehicleId: v.id, driverId, action: 'assigned', summary: 'assigned a driver to' });
   },
   async unassignVehicle(orgId: string, vehicleId: string) {
+    requirePermission('drivers:assign');
     await mockDelay(null, 300);
     const ds = getDataset(orgId);
     const v = ds.vehicles.find((x) => x.id === vehicleId);
@@ -214,6 +232,12 @@ export const mockDriverService = {
   async documents(orgId: string, driverId: string) {
     return mockDelay(getDataset(orgId).documents.filter((d) => d.driverId === driverId), 200);
   },
+  async evaluation(orgId: string, driverId: string): Promise<SubjectEvaluation> {
+    const ds = getDataset(orgId);
+    const d = ds.drivers.find((x) => x.id === driverId);
+    if (!d) throw notFound('Driver');
+    return mockDelay(toEvaluationView(evaluateDriver(ds, d)), 150);
+  },
   async activity(orgId: string, driverId: string): Promise<AuditEvent[]> {
     const ds = getDataset(orgId);
     return mockDelay(ds.audit.filter((e) => e.driverId === driverId).map((e) => withLabels(ds, e)), 200);
@@ -228,6 +252,7 @@ export const mockComplianceService = {
     return mockDelay(ds.vehicles.map((v) => profileSummary(ds, v)), 300);
   },
   async updateRecord(orgId: string, recordId: string, input: RecordUpdateInput) {
+    requirePermission('compliance:update');
     await mockDelay(null, 500);
     const ds = getDataset(orgId);
     const rec = ds.records.find((r) => r.id === recordId);
@@ -246,7 +271,10 @@ export const mockComplianceService = {
         issuer: input.issuer || VEHICLE_ISSUER[rec.category] || rec.issuer,
         issueDate: input.issueDate,
         expiryDate: input.expiryDate,
-        verified: input.verified,
+        verification: 'pending',
+        verifiedBy: undefined,
+        verifiedAt: undefined,
+        rejectionReason: undefined,
         officer: currentActor().name,
         details: { ...rec.details, ...input.details },
         current: true,
@@ -258,6 +286,8 @@ export const mockComplianceService = {
       rec.updatedAt = now();
       ds.records.push(target);
       recordAudit(orgId, { entity: 'record', entityId: target.id, vehicleId: rec.vehicleId, driverId: rec.driverId, action: 'renewed', summary: `recorded a renewal of the ${label} for` });
+      linkDocuments(ds, target, input.documentIds);
+      if (input.verified) applyVerification(orgId, target, 'verified');
     } else {
       const changes = [
         ['Reference', rec.reference, input.reference],
@@ -267,36 +297,55 @@ export const mockComplianceService = {
       ]
         .filter(([, a, b]) => a !== b)
         .map(([field, from, to]) => ({ field: field!, from: from || '—', to: to || '—' }));
-      const wasVerified = rec.verified;
+      const corrected = changes.length > 0 || input.documentIds.length > 0;
       Object.assign(rec, {
         reference: input.reference,
         issuer: input.issuer,
         issueDate: input.issueDate,
         expiryDate: input.expiryDate,
-        verified: input.verified,
         details: { ...rec.details, ...input.details },
         updatedAt: now(),
       });
-      target = rec;
-      recordAudit(orgId, { entity: 'record', entityId: rec.id, vehicleId: rec.vehicleId, driverId: rec.driverId, action: 'updated', summary: `corrected the ${label} record for`, changes });
-      if (!wasVerified && input.verified) {
-        recordAudit(orgId, { entity: 'record', entityId: rec.id, vehicleId: rec.vehicleId, driverId: rec.driverId, action: 'verified', summary: `verified the ${label} for` });
+      // A corrected record (or one with a new document) goes back for review unless verified now.
+      if (corrected && rec.verification !== 'pending') {
+        changes.push({ field: 'Verification', from: rec.verification, to: 'pending' });
+        rec.verification = 'pending';
+        rec.rejectionReason = undefined;
       }
-    }
-    for (const doc of ds.documents.filter((d) => input.documentIds.includes(d.id))) {
-      doc.recordId = target.id;
-      doc.expiryDate = target.expiryDate;
+      target = rec;
+      if (changes.length) recordAudit(orgId, { entity: 'record', entityId: rec.id, vehicleId: rec.vehicleId, driverId: rec.driverId, action: 'updated', summary: `corrected the ${label} record for`, changes });
+      linkDocuments(ds, target, input.documentIds);
+      if (input.verified && rec.verification !== 'verified') applyVerification(orgId, rec, 'verified');
     }
     return viewRecord(ds, target);
   },
+  async verifyRecord(orgId: string, recordId: string, decision: 'verified' | 'rejected', reason?: string) {
+    await mockDelay(null, 300);
+    const ds = getDataset(orgId);
+    const rec = ds.records.find((r) => r.id === recordId);
+    if (!rec) throw notFound('Compliance record');
+    if (!rec.current) throw new ApiError(409, { code: 'superseded', message: 'Only the current record can be reviewed.' });
+    if (decision === 'rejected' && !reason?.trim()) {
+      throw new ApiError(422, { code: 'validation', message: 'Give a reason for rejecting.', details: { reason: ['Give a reason for rejecting.'] } });
+    }
+    applyVerification(orgId, rec, decision, reason?.trim());
+    return viewRecord(ds, rec);
+  },
   async createRecord(orgId: string, input: RecordCreateInput) {
+    requirePermission('compliance:update');
     await mockDelay(null, 500);
     const ds = getDataset(orgId);
     if (input.expiryDate <= input.issueDate) {
       throw new ApiError(422, { code: 'validation', message: 'Check the dates.', details: { expiryDate: ['The expiry date must be after the issue date.'] } });
     }
     const existing = ds.records.find(
-      (r) => r.current && r.category === input.category && r.vehicleId === input.vehicleId && r.driverId === input.driverId,
+      (r) =>
+        r.current &&
+        r.category === input.category &&
+        r.vehicleId === input.vehicleId &&
+        r.driverId === input.driverId &&
+        // A vehicle may hold several permits of different types at once.
+        (input.category !== 'permit' || r.details.permitType === input.details.permitType),
     );
     if (existing) throw new ApiError(409, { code: 'conflict', message: 'A current record already exists for this requirement. Record a renewal instead.' });
     const rec: ComplianceRecord = {
@@ -309,7 +358,7 @@ export const mockComplianceService = {
       issuer: input.issuer,
       issueDate: input.issueDate,
       expiryDate: input.expiryDate,
-      verified: input.verified,
+      verification: 'pending',
       officer: currentActor().name,
       details: input.details,
       current: true,
@@ -319,13 +368,20 @@ export const mockComplianceService = {
     ds.records.push(rec);
     const label = COMPLIANCE_CATEGORY_LABEL[rec.category].toLowerCase();
     recordAudit(orgId, { entity: 'record', entityId: rec.id, vehicleId: rec.vehicleId, driverId: rec.driverId, action: 'created', summary: `captured the ${label} for` });
-    for (const doc of ds.documents.filter((d) => input.documentIds.includes(d.id))) {
-      doc.recordId = rec.id;
-      doc.expiryDate = rec.expiryDate;
-    }
+    linkDocuments(ds, rec, input.documentIds);
+    if (input.verified) applyVerification(orgId, rec, 'verified');
     return viewRecord(ds, rec);
   },
 };
+
+/** Links uploaded documents to a record. New documents always start as pending review. */
+function linkDocuments(ds: ReturnType<typeof getDataset>, rec: ComplianceRecord, documentIds: string[]): void {
+  for (const doc of ds.documents.filter((d) => documentIds.includes(d.id))) {
+    doc.recordId = rec.id;
+    doc.expiryDate = rec.expiryDate;
+    doc.reviewStatus = 'pending';
+  }
+}
 
 // ---------------- Documents ----------------
 
@@ -336,6 +392,7 @@ export const mockDocumentService = {
     input: { file: File; category: DocumentMeta['category']; vehicleId?: string | null; driverId?: string | null; recordId?: string | null; expiryDate?: string | null },
     onProgress?: (pct: number) => void,
   ): Promise<DocumentMeta> {
+    requirePermission('documents:upload');
     for (let pct = 0; pct <= 100; pct += 20) {
       onProgress?.(pct);
       await mockDelay(null, 120);
@@ -357,13 +414,57 @@ export const mockDocumentService = {
       recordId: input.recordId ?? null,
       expiryDate: input.expiryDate ?? null,
       version: previous.length + 1,
+      reviewStatus: 'pending',
+      // No malware scanner is connected in demonstration mode.
+      scanStatus: 'not_configured',
     };
     ds.documents.unshift(doc);
     recordAudit(orgId, { entity: 'document', entityId: doc.id, vehicleId: doc.vehicleId, driverId: doc.driverId, action: 'document_uploaded', summary: `uploaded ${doc.name} for` });
     return doc;
   },
-  async getDownloadUrl(): Promise<string> {
+  async list(orgId: string): Promise<DocumentMeta[]> {
+    return mockDelay(getDataset(orgId).documents.filter((d) => !d.deletedAt), 250);
+  },
+  /**
+   * Review a document. When it supports a compliance record, the decision is
+   * applied to the record and all of its documents together.
+   */
+  async review(orgId: string, documentId: string, decision: 'verified' | 'rejected', reason?: string): Promise<DocumentMeta> {
+    requirePermission('compliance:verify');
+    await mockDelay(null, 300);
+    const ds = getDataset(orgId);
+    const doc = ds.documents.find((d) => d.id === documentId && !d.deletedAt);
+    if (!doc) throw notFound('Document');
+    if (decision === 'rejected' && !reason?.trim()) {
+      throw new ApiError(422, { code: 'validation', message: 'Give a reason for rejecting.', details: { reason: ['Give a reason for rejecting.'] } });
+    }
+    const rec = doc.recordId ? ds.records.find((r) => r.id === doc.recordId && r.current) : undefined;
+    if (rec) applyVerification(orgId, rec, decision, reason?.trim());
+    else {
+      const actor = currentActor().name;
+      Object.assign(doc, { reviewStatus: decision, reviewedBy: actor, reviewedAt: now(), rejectionReason: decision === 'rejected' ? reason?.trim() : undefined });
+      recordAudit(orgId, { entity: 'document', entityId: doc.id, vehicleId: doc.vehicleId, driverId: doc.driverId, action: decision === 'verified' ? 'verified' : 'rejected', summary: `${decision === 'verified' ? 'verified' : 'rejected'} ${doc.name} for` });
+    }
+    return doc;
+  },
+  /** Soft delete under the retention policy. Documents supporting a current record cannot be deleted. */
+  async remove(orgId: string, documentId: string, reason: string): Promise<void> {
+    requirePermission('documents:delete');
+    await mockDelay(null, 250);
+    const ds = getDataset(orgId);
+    const doc = ds.documents.find((d) => d.id === documentId && !d.deletedAt);
+    if (!doc) throw notFound('Document');
+    if (doc.recordId && ds.records.some((r) => r.id === doc.recordId && r.current)) {
+      throw new ApiError(409, { code: 'in_use', message: 'This document supports a current compliance record and must be kept. Replace it through a correction instead.' });
+    }
+    doc.deletedAt = now();
+    recordAudit(orgId, { entity: 'document', entityId: doc.id, vehicleId: doc.vehicleId, driverId: doc.driverId, action: 'document_deleted', summary: `deleted ${doc.name} (${reason}) from` });
+  },
+  async getDownloadUrl(orgId: string, documentId: string): Promise<string> {
     await mockDelay(null, 200);
+    const doc = getDataset(orgId).documents.find((d) => d.id === documentId && !d.deletedAt);
+    if (!doc) throw notFound('Document');
+    recordAudit(orgId, { entity: 'document', entityId: doc.id, vehicleId: doc.vehicleId, driverId: doc.driverId, action: 'document_downloaded', summary: `requested ${doc.name} for` });
     throw new ApiError(501, {
       code: 'demo_unavailable',
       message: 'Document files are not stored in demonstration mode. In production, files are served through short-lived, access-checked links.',

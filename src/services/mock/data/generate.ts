@@ -1,9 +1,12 @@
 import type { ComplianceCategory, OperationalStatus, VehicleType } from '@/types/compliance';
-import { requiredVehicleCategories } from '@/constants/requirements';
+import { DEFAULT_POLICY, driverRequirementLevels, vehicleRequirementLevels } from '@/domain/compliance/policy';
 import type { Driver, FuelType, LicenceClass, Vehicle } from '@/types/fleet';
 import type { AuditEvent, ComplianceRecord, DocumentCategory, DocumentMeta, RecordDetails } from '@/types/records';
 import { addDays, toIsoDate } from '@/utils/dates';
 import { createRandom } from '../random';
+import { createDefaultSettings } from '@/domain/settings';
+import type { OrganisationSettings } from '@/types/settings';
+import { MOCK_ORGANISATIONS } from './organisations';
 import { BRANCHES, COMPLIANCE_OFFICERS, DRIVER_NAMES } from './people';
 
 /**
@@ -19,6 +22,7 @@ export interface MockDataset {
   records: ComplianceRecord[];
   documents: DocumentMeta[];
   audit: AuditEvent[];
+  settings: OrganisationSettings;
 }
 
 type Rng = ReturnType<typeof createRandom>;
@@ -68,9 +72,16 @@ export const VEHICLE_ISSUER: Partial<Record<ComplianceCategory, string>> = {
   vehicle_licence: 'ZINARA',
   road_user_charge: 'ZINARA',
   roadworthiness: 'Vehicle Inspection Department (VID)',
+  toll_card: 'ZINARA toll card (Demo)',
 };
 
-const categoriesFor = requiredVehicleCategories;
+/** Categories to generate for a vehicle: required ones always, optional ones sometimes. */
+function categoriesFor(type: VehicleType, r: Rng): ComplianceCategory[] {
+  const levels = vehicleRequirementLevels(DEFAULT_POLICY, type);
+  return (Object.entries(levels) as [ComplianceCategory, string][])
+    .filter(([, l]) => l === 'required' || (l === 'optional' && r.chance(0.6)))
+    .map(([c]) => c);
+}
 
 function classesFor(type: VehicleType): LicenceClass[] {
   if (type === 'Bus') return ['1', '4'];
@@ -110,6 +121,7 @@ function detailsFor(category: ComplianceCategory, type: VehicleType, r: Rng, yea
         policyNumber: `POL-${year}-${r.int(100000, 999999)}`,
         coverType: type === 'Trailer' ? 'Third party, fire & theft' : r.chance(0.8) ? 'Comprehensive' : 'Third party only',
         premium: heavy ? r.int(1800, 4200) : r.int(450, 1200),
+        currency: 'USD',
         paymentStatus: r.chance(0.85) ? 'paid' : r.chance(0.5) ? 'part_paid' : 'outstanding',
       };
     }
@@ -118,8 +130,14 @@ function detailsFor(category: ComplianceCategory, type: VehicleType, r: Rng, yea
     case 'permit':
       return { permitType: type === 'Bus' ? 'Passenger transport permit' : r.chance(0.5) ? 'Cross-border road transport permit' : 'Goods transport operator permit' };
     case 'vehicle_licence':
-    case 'road_user_charge':
-      return { amount: r.int(category === 'vehicle_licence' ? 40 : 60, category === 'vehicle_licence' ? 180 : 320), paymentReference: `PAY-${r.int(1000000, 9999999)}` };
+    case 'road_user_charge': {
+      // Licence fees are paid in either currency. Amounts are never converted.
+      const zwg = r.chance(0.3);
+      const [lo, hi] = category === 'vehicle_licence' ? [40, 180] : [60, 320];
+      return { amount: zwg ? r.int(lo * 26, hi * 26) : r.int(lo, hi), currency: zwg ? 'ZWG' : 'USD', paymentReference: `PAY-${r.int(1000000, 9999999)}`, paymentStatus: r.chance(0.94) ? 'paid' : 'outstanding' };
+    }
+    case 'toll_card':
+      return { amount: r.int(10, 40), currency: 'USD', paymentReference: `TC-${r.int(100000, 999999)}`, paymentStatus: 'paid' };
     default:
       return {};
   }
@@ -137,6 +155,7 @@ function referenceFor(category: ComplianceCategory, r: Rng, year: number): strin
     insurance: 'CN',
     roadworthiness: 'RW',
     permit: 'PRM',
+    toll_card: 'TC',
     driver_licence: 'DL',
     defensive_driving: 'DDC',
     medical_certificate: 'MED',
@@ -151,6 +170,7 @@ const DOC_CATEGORY: Partial<Record<ComplianceCategory, DocumentCategory>> = {
   insurance: 'insurance_cover_note',
   roadworthiness: 'inspection_certificate',
   permit: 'permit',
+  toll_card: 'payment_receipt',
   driver_licence: 'driver_licence',
   defensive_driving: 'driver_certificate',
   medical_certificate: 'driver_certificate',
@@ -213,7 +233,7 @@ export function generateDataset(organisationId: string, today: Date): MockDatase
                     : (VEHICLE_ISSUER[category] ?? ''),
         issueDate: iso(issue),
         expiryDate: iso(expiry),
-        verified: current ? !r.chance(0.04) : true,
+        ...verificationFor(current, r, officer, iso(Math.min(issue + 2, 0))),
         officer,
         details,
         current,
@@ -256,6 +276,11 @@ export function generateDataset(organisationId: string, today: Date): MockDatase
           recordId: rec.id,
           expiryDate: rec.expiryDate,
           version: 1,
+          reviewStatus: rec.verification,
+          reviewedBy: rec.verifiedBy,
+          reviewedAt: rec.verifiedAt,
+          rejectionReason: rec.rejectionReason,
+          scanStatus: 'clean',
         });
       }
     }
@@ -359,7 +384,7 @@ export function generateDataset(organisationId: string, today: Date): MockDatase
         at: stamp(Math.min(createdOffset + 1, -1), 11),
       });
     }
-    for (const category of categoriesFor(spec.type)) {
+    for (const category of categoriesFor(spec.type, r)) {
       addRecordChain(category, { vehicleId: v.id, driverId: null, label: v.fleetNumber, type: spec.type });
     }
   }
@@ -369,13 +394,40 @@ export function generateDataset(organisationId: string, today: Date): MockDatase
     if (!d.department) d.department = r.pick(['Haulage Operations', 'Corporate Fleet', 'Mining Logistics']);
     const owner = { vehicleId: null, driverId: d.id, label: d.employeeNumber, type: 'Passenger vehicle' as VehicleType };
     addRecordChain('driver_licence', owner);
-    const professional = d.licenceClasses.some((c) => c === '1' || c === '2');
-    if (professional) addRecordChain('defensive_driving', owner);
-    if (d.licenceClasses.includes('1')) addRecordChain('medical_certificate', owner);
+    const levels = driverRequirementLevels(DEFAULT_POLICY, d.licenceClasses);
+    if (levels.defensive_driving === 'required' && !r.chance(0.04)) addRecordChain('defensive_driving', owner);
+    if (levels.medical_certificate === 'required' && !r.chance(0.04)) addRecordChain('medical_certificate', owner);
   }
 
   audit.sort((a, b) => b.at.localeCompare(a.at));
-  return { vehicles, drivers, records, documents, audit };
+  const org = MOCK_ORGANISATIONS.find((o) => o.id === organisationId);
+  const settings = createDefaultSettings(
+    {
+      legalName: org?.name ?? 'Demonstration organisation',
+      tradingName: org?.shortName ?? '',
+      registrationNumber: isMining ? '7741/2011 (Demo)' : '2026/2009 (Demo)',
+      taxNumber: '',
+      industry: isMining ? 'Mining' : 'Haulage',
+      address: isMining ? '14 Mine Road (Demo)' : '22 Kenneth Kaunda Avenue (Demo)',
+      city: org?.city ?? 'Harare',
+      country: 'Zimbabwe',
+      phone: '+263 24 000 0000',
+      email: `compliance@${domain}`,
+    },
+    today,
+  );
+  settings.departments = [...new Set([...vehicles.map((v) => v.department), ...drivers.map((d) => d.department)])].sort();
+  settings.branches = [...new Set([...vehicles.map((v) => v.branch), ...drivers.map((d) => d.branch)])].sort();
+  return { vehicles, drivers, records, documents, audit, settings };
+}
+
+const REJECTION_REASONS = ['Document is illegible.', 'Reference on the document does not match the record.', 'Expiry date on the document differs from the record.'];
+
+/** Most current records are verified; a few await review and a few were rejected. */
+function verificationFor(current: boolean, r: Rng, officer: string, at: string): Pick<ComplianceRecord, 'verification' | 'verifiedBy' | 'verifiedAt' | 'rejectionReason'> {
+  if (current && r.chance(0.04)) return { verification: 'pending' };
+  if (current && r.chance(0.02)) return { verification: 'rejected', verifiedBy: officer, verifiedAt: `${at}T10:00:00.000Z`, rejectionReason: r.pick(REJECTION_REASONS) };
+  return { verification: 'verified', verifiedBy: officer, verifiedAt: `${at}T10:00:00.000Z` };
 }
 
 function labelOf(category: ComplianceCategory): string {
@@ -385,6 +437,7 @@ function labelOf(category: ComplianceCategory): string {
     insurance: 'insurance policy',
     roadworthiness: 'roadworthiness certificate',
     permit: 'operating permit',
+    toll_card: 'toll card',
     driver_licence: 'driver licence',
     defensive_driving: 'defensive driving certificate',
     medical_certificate: 'medical certificate',

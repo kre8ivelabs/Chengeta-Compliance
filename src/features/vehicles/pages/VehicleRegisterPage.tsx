@@ -23,13 +23,14 @@ import { COMPLIANCE_STATUS_LABEL, OPERATIONAL_STATUS_LABEL } from '@/constants/l
 import { VEHICLE_TYPES, type ComplianceStatus, type OperationalStatus } from '@/types/compliance';
 import type { VehicleSummary } from '@/types/fleet';
 import { downloadCsv } from '@/utils/csv';
+import { STATUS_SEVERITY } from '@/utils/compliance';
+import { emptyCounts } from '@/domain/compliance/evaluate';
 import { distinctValues } from '@/utils/forms';
 import { toIsoDate } from '@/utils/dates';
 import { errorMessage } from '@/services/api/errors';
 import { VehicleFormModal } from '../components/VehicleFormModal';
 import { BulkStatusModal } from '../components/BulkStatusModal';
 
-const SEVERITY: Record<ComplianceStatus, number> = { overdue: 0, expiring: 1, pending: 2, compliant: 3 };
 
 function exportVehicles(rows: VehicleSummary[], suffix: string) {
   downloadCsv(
@@ -86,7 +87,7 @@ export default function VehicleRegisterPage() {
   }, [vehicles, search, type, department, operational, compliance]);
 
   const counts = useMemo(() => {
-    const c: Record<ComplianceStatus, number> = { compliant: 0, expiring: 0, overdue: 0, pending: 0 };
+    const c = emptyCounts();
     vehicles.forEach((v) => c[v.complianceStatus]++);
     return c;
   }, [vehicles]);
@@ -161,7 +162,7 @@ export default function VehicleRegisterPage() {
       {
         accessorKey: 'complianceStatus',
         header: 'Compliance',
-        sortingFn: (a, b) => SEVERITY[a.original.complianceStatus] - SEVERITY[b.original.complianceStatus],
+        sortingFn: (a, b) => STATUS_SEVERITY[a.original.complianceStatus] - STATUS_SEVERITY[b.original.complianceStatus],
         cell: ({ row }) => (
           <div className="flex items-center gap-2 whitespace-nowrap">
             <StatusBadge status={row.original.complianceStatus} />

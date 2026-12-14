@@ -26,6 +26,7 @@ const PERIOD_DAYS: Record<DashboardPeriod, number> = { '30d': 30, '90d': 90, '6m
 const CATEGORY_ACTION: Record<ComplianceCategory, string> = {
   vehicle_licence: 'Record renewal',
   road_user_charge: 'Record payment',
+  toll_card: 'Record renewal',
   insurance: 'Update policy',
   roadworthiness: 'Record inspection',
   permit: 'Record renewal',
@@ -213,7 +214,7 @@ export function buildMockDashboard(organisationId: string, period: DashboardPeri
     .sort((a, b) => a.rate - b.rate);
 
   // ---- Activity (latest audit events) ----
-  const ACTIVITY_TYPE: Record<AuditEvent['action'], ActivityItem['type']> = {
+  const ACTIVITY_TYPE: Partial<Record<AuditEvent['action'], ActivityItem['type']>> = {
     created: 'vehicle_created',
     renewed: 'renewal_completed',
     document_uploaded: 'document_uploaded',
@@ -225,7 +226,7 @@ export function buildMockDashboard(organisationId: string, period: DashboardPeri
   };
   const activity: ActivityItem[] = ds.audit.slice(0, 9).map((e) => ({
     id: e.id,
-    type: e.action === 'created' && e.entity === 'driver' ? 'user_invited' : ACTIVITY_TYPE[e.action],
+    type: e.action === 'created' && e.entity === 'driver' ? 'user_invited' : (ACTIVITY_TYPE[e.action] ?? 'record_updated'),
     actor: e.actor,
     actorRole: e.actorRole,
     description: e.summary,

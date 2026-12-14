@@ -1,10 +1,16 @@
-import { BadgeCheck, CarFront, FilePlus2, PencilLine, RotateCcw, ToggleRight, UserMinus, UserPlus } from 'lucide-react';
+import { Download, MessageSquare, Settings2, XCircle, BadgeCheck, CarFront, FilePlus2, PencilLine, RotateCcw, ToggleRight, UserMinus, UserPlus } from 'lucide-react';
 import type { AuditAction, AuditEvent } from '@/types/records';
 import { formatDateTime, formatRelative } from '@/utils/format';
 import { EmptyState } from './EmptyState';
 import { Skeleton } from './Skeleton';
 
-const ICON: Record<AuditAction, typeof CarFront> = {
+const ICON: Partial<Record<AuditAction, typeof CarFront>> = {
+  rejected: XCircle,
+  document_downloaded: Download,
+  exported: Download,
+  resolved: BadgeCheck,
+  commented: MessageSquare,
+  settings_changed: Settings2,
   created: CarFront,
   updated: PencilLine,
   renewed: RotateCcw,
@@ -50,7 +56,7 @@ export function AuditTimeline({ events, subject, limit, perspective = 'vehicle' 
   return (
     <ol className="relative">
       {shown.map((e, i) => {
-        const Icon = ICON[e.action];
+        const Icon = ICON[e.action] ?? PencilLine;
         return (
           <li key={e.id} className="relative flex gap-3 pb-4 last:pb-0">
             {i < shown.length - 1 && <span className="absolute left-[13px] top-7 h-[calc(100%-24px)] w-px bg-line" aria-hidden />}

@@ -1,6 +1,6 @@
 import { Link } from 'react-router';
 import type { ComplianceDistributionItem } from '@/types/dashboard';
-import { COMPLIANCE_STATUS_LABEL } from '@/constants/labels';
+import { COMPLIANCE_STATUS_DESCRIPTION, COMPLIANCE_STATUS_LABEL } from '@/constants/labels';
 import { ROUTES } from '@/constants/routes';
 import { STATUS_COLOR } from '@/styles/tokens';
 import { Card, CardBody, CardHeader } from '@/components/ui/Card';
@@ -8,12 +8,6 @@ import { DonutChart } from '@/components/charts/DonutChart';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { formatNumber } from '@/utils/format';
 
-const DESCRIPTIONS = {
-  compliant: 'Valid and verified',
-  expiring: 'Expire within 30 days',
-  overdue: 'Past expiry date',
-  pending: 'Awaiting verification',
-} as const;
 
 export function ComplianceOverview({ distribution }: { distribution?: ComplianceDistributionItem[] }) {
   const total = distribution?.reduce((s, d) => s + d.count, 0) ?? 0;
@@ -43,7 +37,7 @@ export function ComplianceOverview({ distribution }: { distribution?: Compliance
                   <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: STATUS_COLOR[d.status] }} aria-hidden />
                   <div className="min-w-0 flex-1">
                     <p className="text-xs font-medium text-ink">{COMPLIANCE_STATUS_LABEL[d.status]}</p>
-                    <p className="text-2xs text-ink-secondary">{DESCRIPTIONS[d.status]}</p>
+                    <p className="text-2xs text-ink-secondary">{COMPLIANCE_STATUS_DESCRIPTION[d.status]}</p>
                   </div>
                   <p className="text-right text-xs tabular-nums">
                     <span className="font-semibold text-ink">{formatNumber(d.count)}</span>

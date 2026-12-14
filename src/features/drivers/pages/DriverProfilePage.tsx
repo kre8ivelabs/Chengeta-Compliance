@@ -19,14 +19,16 @@ import { DocumentsPanel } from '@/features/documents/components/DocumentsPanel';
 import { CategoryCards } from '@/features/compliance/components/CategoryCards';
 import { RecordsTable } from '@/features/compliance/components/RecordsTable';
 import { UpdateRecordModal, type RecordTarget } from '@/features/compliance/components/UpdateRecordModal';
-import { useAssignVehicle, useDriver, useDriverActivity, useDriverDocuments, useDriverRecords } from '@/hooks/useFleetQueries';
+import { useAssignVehicle, useDriver, useDriverActivity, useDriverDocuments, useDriverEvaluation, useDriverRecords } from '@/hooks/useFleetQueries';
 import { usePermission } from '@/hooks/usePermission';
 import { usePageCrumb } from '@/hooks/usePageCrumb';
 import { useTabParam } from '@/hooks/useTabParam';
 import { isDemonstrationMode } from '@/config/env';
 import { ROUTES } from '@/constants/routes';
-import { DRIVER_STATUS_LABEL, LICENCE_CLASS_LABEL } from '@/constants/labels';
-import { REQUIRED_DRIVER_CATEGORIES } from '@/constants/requirements';
+import { COMPLIANCE_CATEGORY_LABEL, DRIVER_STATUS_LABEL, LICENCE_CLASS_LABEL, REQUIREMENT_LEVEL_LABEL } from '@/constants/labels';
+import { visibleRequirements } from '@/features/compliance/utils';
+import { VerifyRecordModal } from '@/features/compliance/components/VerifyRecordModal';
+import type { ComplianceRecordView } from '@/types/records';
 import { ApiError, errorMessage } from '@/services/api/errors';
 import { formatDate } from '@/utils/format';
 import { DriverFormModal } from '../components/DriverFormModal';
@@ -41,6 +43,7 @@ export default function DriverProfilePage() {
   const { driverId } = useParams();
   const driver = useDriver(driverId);
   const records = useDriverRecords(driverId);
+  const evaluation = useDriverEvaluation(driverId);
   const documents = useDriverDocuments(driverId);
   const activity = useDriverActivity(driverId);
   const canWrite = usePermission('drivers:write');
@@ -52,6 +55,7 @@ export default function DriverProfilePage() {
   const [assignOpen, setAssignOpen] = useState(false);
   const [unassign, setUnassign] = useState<{ id: string; fleetNumber: string } | null>(null);
   const [target, setTarget] = useState<RecordTarget | null>(null);
+  const [review, setReview] = useState<ComplianceRecordView | null>(null);
   const d = driver.data;
   usePageCrumb(d?.fullName);
 
@@ -167,19 +171,24 @@ export default function DriverProfilePage() {
             <Card>
               <CardHeader title="Licences and certificates" actions={<Button size="sm" variant="link" onClick={() => setTab('licences')}>View all</Button>} />
               <CardBody className="space-y-3">
-                {records.data ? (
-                  REQUIRED_DRIVER_CATEGORIES.map((c) => {
-                    const r = current.find((x) => x.category === c);
+                {records.data && evaluation.data ? (
+                  visibleRequirements(evaluation.data).map((req) => {
+                    const r = current.find((x) => x.category === req.category);
                     return (
-                      <div key={c} className="flex items-center justify-between gap-3 text-sm">
-                        <span className="text-ink">{c === 'driver_licence' ? 'Driving licence' : c === 'defensive_driving' ? 'Defensive driving' : 'Medical certificate'}</span>
+                      <div key={req.category} className="flex items-center justify-between gap-3 text-sm">
+                        <span className="text-ink">
+                          {COMPLIANCE_CATEGORY_LABEL[req.category]}
+                          {req.level !== 'required' && <span className="ml-1 text-2xs text-ink-secondary">({REQUIREMENT_LEVEL_LABEL[req.level].toLowerCase()})</span>}
+                        </span>
                         {r ? (
                           <span className="flex items-center gap-2">
                             <span className="text-xs text-ink-secondary">{formatDate(r.expiryDate)}</span>
-                            <StatusBadge status={r.status} />
+                            <StatusBadge status={req.status} />
                           </span>
+                        ) : req.level === 'required' ? (
+                          <StatusBadge status="missing" />
                         ) : (
-                          <Badge tone="danger">Not on record</Badge>
+                          <Badge tone="outline">Not held</Badge>
                         )}
                       </div>
                     );
@@ -194,7 +203,11 @@ export default function DriverProfilePage() {
 
         {tab === 'licences' && (
           <div className="space-y-5">
-            {records.data ? <CategoryCards required={REQUIRED_DRIVER_CATEGORIES} current={current} driverId={d.id} onUpdate={setTarget} /> : <Skeleton className="h-40" />}
+            {records.data && evaluation.data ? (
+              <CategoryCards requirements={visibleRequirements(evaluation.data)} current={current} driverId={d.id} onUpdate={setTarget} onReview={setReview} />
+            ) : (
+              <Skeleton className="h-40" />
+            )}
             <Card>
               <CardHeader title="History" subtitle="Earlier licences and certificates are kept when a renewal is recorded." />
               <RecordsTable records={history} loading={!records.data} history caption={`Licence and certificate history for ${d.fullName}`} />
@@ -279,6 +292,7 @@ export default function DriverProfilePage() {
         onCancel={() => setUnassign(null)}
       />
       <UpdateRecordModal target={target} subjectLabel={`${d.fullName} (${d.employeeNumber})`} onClose={() => setTarget(null)} />
+      <VerifyRecordModal record={review} onClose={() => setReview(null)} />
     </div>
   );
 }

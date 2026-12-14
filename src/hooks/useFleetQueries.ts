@@ -9,7 +9,11 @@ import { complianceService } from '@/features/compliance/api/complianceService';
 import { documentService } from '@/services/documentService';
 
 /** Query keys whose data depends on fleet records. Invalidated after any fleet mutation. */
-const FLEET_KEYS = new Set(['vehicles', 'vehicle', 'drivers', 'driver', 'compliance-profiles', 'dashboard', 'search']);
+/**
+ * Query keys whose data depends on shared organisation data. Every module
+ * reads the same store, so any mutation refreshes all of them.
+ */
+const FLEET_KEYS = new Set(['vehicles', 'vehicle', 'drivers', 'driver', 'compliance-profiles', 'dashboard', 'search', 'documents', 'ops', 'alerts', 'intelligence', 'finance', 'reports', 'audit', 'notifications', 'settings', 'admin']);
 
 function useOrgId(): string {
   const { current } = useOrganisation();
@@ -41,6 +45,10 @@ export function useVehicleDocuments(id: string | undefined) {
 export function useVehicleActivity(id: string | undefined) {
   const org = useOrgId();
   return useQuery({ queryKey: ['vehicle', org, id, 'activity'], queryFn: () => vehicleService.activity(org, id!), enabled: !!org && !!id });
+}
+export function useVehicleEvaluation(id: string | undefined) {
+  const org = useOrgId();
+  return useQuery({ queryKey: ['vehicle', org, id, 'evaluation'], queryFn: () => vehicleService.evaluation(org, id!), enabled: !!org && !!id });
 }
 export function useSaveVehicle() {
   const org = useOrgId();
@@ -81,6 +89,10 @@ export function useDriverActivity(id: string | undefined) {
   const org = useOrgId();
   return useQuery({ queryKey: ['driver', org, id, 'activity'], queryFn: () => driverService.activity(org, id!), enabled: !!org && !!id });
 }
+export function useDriverEvaluation(id: string | undefined) {
+  const org = useOrgId();
+  return useQuery({ queryKey: ['driver', org, id, 'evaluation'], queryFn: () => driverService.evaluation(org, id!), enabled: !!org && !!id });
+}
 export function useCreateDriver() {
   const org = useOrgId();
   const invalidate = useInvalidateFleet();
@@ -113,6 +125,33 @@ export function useUpdateRecord() {
     mutationFn: ({ recordId, input }: { recordId: string; input: RecordUpdateInput }) => complianceService.updateRecord(org, recordId, input),
     onSuccess: invalidate,
   });
+}
+export function useVerifyRecord() {
+  const org = useOrgId();
+  const invalidate = useInvalidateFleet();
+  return useMutation({
+    mutationFn: ({ recordId, decision, reason }: { recordId: string; decision: 'verified' | 'rejected'; reason?: string }) =>
+      complianceService.verifyRecord(org, recordId, decision, reason),
+    onSuccess: invalidate,
+  });
+}
+export function useDocuments() {
+  const org = useOrgId();
+  return useQuery({ queryKey: ['documents', org], queryFn: () => documentService.list(org), enabled: !!org });
+}
+export function useReviewDocument() {
+  const org = useOrgId();
+  const invalidate = useInvalidateFleet();
+  return useMutation({
+    mutationFn: ({ documentId, decision, reason }: { documentId: string; decision: 'verified' | 'rejected'; reason?: string }) =>
+      documentService.review(org, documentId, decision, reason),
+    onSuccess: invalidate,
+  });
+}
+export function useDeleteDocument() {
+  const org = useOrgId();
+  const invalidate = useInvalidateFleet();
+  return useMutation({ mutationFn: ({ documentId, reason }: { documentId: string; reason: string }) => documentService.remove(org, documentId, reason), onSuccess: invalidate });
 }
 export function useCreateRecord() {
   const org = useOrgId();

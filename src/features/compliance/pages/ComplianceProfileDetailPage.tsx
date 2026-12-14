@@ -9,11 +9,10 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { DemoDataBadge } from '@/components/ui/DemoDataBadge';
 import { AuditTimeline } from '@/components/ui/AuditTimeline';
 import { useToast } from '@/components/feedback/ToastProvider';
-import { useVehicle, useVehicleActivity, useVehicleRecords } from '@/hooks/useFleetQueries';
+import { useVehicle, useVehicleActivity, useVehicleEvaluation, useVehicleRecords } from '@/hooks/useFleetQueries';
 import { usePageCrumb } from '@/hooks/usePageCrumb';
 import { isDemonstrationMode } from '@/config/env';
 import { ROUTES } from '@/constants/routes';
-import { requiredVehicleCategories } from '@/constants/requirements';
 import { ApiError, errorMessage } from '@/services/api/errors';
 import { formatDateTime } from '@/utils/format';
 import { ComplianceScoreCard } from '../components/ComplianceScoreCard';
@@ -22,23 +21,27 @@ import { OutstandingList } from '../components/OutstandingList';
 import { ExpiryTimeline } from '../components/ExpiryTimeline';
 import { RecordsTable } from '../components/RecordsTable';
 import { UpdateRecordModal, type RecordTarget } from '../components/UpdateRecordModal';
-import { outstandingRequirements, statusCounts } from '../utils';
+import { VerifyRecordModal } from '../components/VerifyRecordModal';
+import { ScoreExplanation } from '../components/ScoreExplanation';
+import type { ComplianceRecordView } from '@/types/records';
+import { outstandingRequirements, visibleRequirements } from '../utils';
 
 export default function ComplianceProfileDetailPage() {
   const { vehicleId } = useParams();
   const [params, setParams] = useSearchParams();
   const vehicle = useVehicle(vehicleId);
   const records = useVehicleRecords(vehicleId);
+  const evaluation = useVehicleEvaluation(vehicleId);
   const activity = useVehicleActivity(vehicleId);
   const { notify } = useToast();
   const [target, setTarget] = useState<RecordTarget | null>(null);
+  const [review, setReview] = useState<ComplianceRecordView | null>(null);
   const v = vehicle.data;
   usePageCrumb(v?.fleetNumber);
 
-  const required = useMemo(() => (v ? requiredVehicleCategories(v.type) : []), [v]);
   const current = useMemo(() => (records.data ?? []).filter((r) => r.current), [records.data]);
   const history = useMemo(() => (records.data ?? []).filter((r) => !r.current), [records.data]);
-  const outstanding = useMemo(() => outstandingRequirements(current, required), [current, required]);
+  const outstanding = useMemo(() => outstandingRequirements(evaluation.data, current), [evaluation.data, current]);
   const complianceEvents = useMemo(() => (activity.data ?? []).filter((e) => e.entity === 'record' || e.entity === 'document'), [activity.data]);
 
   // Deep link from the dashboard: ?record=<id> opens the update form for that record.
@@ -107,7 +110,7 @@ export default function ComplianceProfileDetailPage() {
             </div>
           </div>
           <div className="flex-1 border-line lg:border-l lg:pl-6">
-            {records.data ? <ComplianceScoreCard score={v.complianceScore} status={v.complianceStatus} counts={statusCounts(current)} size="lg" /> : <Skeleton className="h-24" />}
+            {evaluation.data ? <ComplianceScoreCard score={evaluation.data.score} status={evaluation.data.status} counts={evaluation.data.counts} size="lg" /> : <Skeleton className="h-24" />}
           </div>
         </div>
       </Card>
@@ -116,13 +119,17 @@ export default function ComplianceProfileDetailPage() {
         <h2 id="cp-categories" className="text-sm font-semibold text-ink">
           Compliance categories
         </h2>
-        {records.data ? <CategoryCards required={required} current={current} vehicleId={v.id} onUpdate={setTarget} /> : <Skeleton className="h-40" />}
+        {records.data && evaluation.data ? (
+          <CategoryCards requirements={visibleRequirements(evaluation.data)} current={current} vehicleId={v.id} onUpdate={setTarget} onReview={setReview} />
+        ) : (
+          <Skeleton className="h-40" />
+        )}
       </section>
 
       <div className="grid items-start gap-5 xl:grid-cols-3">
         <Card className="xl:col-span-2">
           <CardHeader title="Outstanding requirements" subtitle={`${outstanding.length} item${outstanding.length === 1 ? ' needs' : 's need'} attention`} />
-          <CardBody>{records.data ? <OutstandingList items={outstanding} onUpdate={setTarget} vehicleId={v.id} /> : <Skeleton className="h-24" />}</CardBody>
+          <CardBody>{records.data && evaluation.data ? <OutstandingList items={outstanding} onUpdate={setTarget} onReview={setReview} vehicleId={v.id} /> : <Skeleton className="h-24" />}</CardBody>
         </Card>
         <Card>
           <CardHeader title="Expiry timeline" subtitle="Next due first" />
@@ -148,7 +155,13 @@ export default function ComplianceProfileDetailPage() {
         </Card>
       </div>
 
+      <Card>
+        <CardHeader title="How this score is calculated" subtitle="Weights and rules come from your organisation's compliance policy." />
+        <CardBody>{evaluation.data ? <ScoreExplanation evaluation={evaluation.data} /> : <Skeleton className="h-32" />}</CardBody>
+      </Card>
+
       <UpdateRecordModal target={target} subjectLabel={subject} onClose={() => setTarget(null)} />
+      <VerifyRecordModal record={review} onClose={() => setReview(null)} />
     </div>
   );
 }

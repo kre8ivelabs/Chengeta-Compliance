@@ -1,4 +1,5 @@
-import type { ComplianceCategory, ComplianceStatus, OperationalStatus, VehicleType } from './compliance';
+import type { ComplianceCategory, ComplianceStatus, OperationalStatus, RequirementLevel, VehicleType } from './compliance';
+import type { RiskLevel } from '../domain/compliance/evaluate';
 
 export const FUEL_TYPES = ['Diesel', 'Petrol', 'Hybrid', 'Electric', 'LPG', 'Not applicable'] as const;
 export type FuelType = (typeof FUEL_TYPES)[number];
@@ -21,6 +22,8 @@ export interface Vehicle {
   driverId: string | null;
   operationalStatus: OperationalStatus;
   notes: string;
+  /** Vehicle-specific changes to the organisation's default requirements. */
+  requirementOverrides?: Partial<Record<ComplianceCategory, RequirementLevel>>;
   createdAt: string;
   updatedAt: string;
 }
@@ -30,9 +33,10 @@ export interface VehicleSummary extends Vehicle {
   driverName: string | null;
   complianceStatus: ComplianceStatus;
   complianceScore: number;
+  risk: RiskLevel;
 }
 
-export type VehicleInput = Omit<Vehicle, 'id' | 'organisationId' | 'createdAt' | 'updatedAt'>;
+export type VehicleInput = Omit<Vehicle, 'id' | 'organisationId' | 'createdAt' | 'updatedAt' | 'requirementOverrides'>;
 
 export type DriverStatus = 'active' | 'on_leave' | 'suspended' | 'inactive';
 
@@ -66,6 +70,8 @@ export interface DriverSummary extends Driver {
   medicalCertificateExpiry: string | null;
   assignedVehicles: { id: string; fleetNumber: string; registration: string }[];
   complianceStatus: ComplianceStatus;
+  complianceScore: number;
+  risk: RiskLevel;
 }
 
 export type DriverInput = Omit<Driver, 'id' | 'organisationId' | 'createdAt' | 'updatedAt'>;
@@ -89,6 +95,32 @@ export interface ComplianceProfileSummary {
   status: ComplianceStatus;
   counts: CategoryCount;
   missingDocuments: number;
+  missingRequirements: number;
+  risk: RiskLevel;
+  vehicleType: VehicleType;
   nextExpiry: { category: ComplianceCategory; date: string; daysRemaining: number } | null;
   lastUpdated: string;
+}
+
+/** One requirement as evaluated by the compliance engine, as the API returns it. */
+export interface RequirementView {
+  category: ComplianceCategory;
+  level: RequirementLevel;
+  status: ComplianceStatus;
+  daysRemaining: number | null;
+  score: number;
+  weight: number;
+  scored: boolean;
+  reasons: string[];
+  recordIds: string[];
+}
+
+/** Engine result for one vehicle or driver, with the explanation behind the score. */
+export interface SubjectEvaluation {
+  score: number;
+  status: ComplianceStatus;
+  risk: RiskLevel;
+  riskReasons: string[];
+  counts: CategoryCount;
+  items: RequirementView[];
 }

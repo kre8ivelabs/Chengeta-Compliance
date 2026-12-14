@@ -26,6 +26,7 @@ import { defaultNewRecordValues, defaultRecordValues, recordUpdateSchema, toReco
 const DOCUMENT_FOR: Record<ComplianceCategory, DocumentCategory> = {
   vehicle_licence: 'licence_disc',
   road_user_charge: 'payment_receipt',
+  toll_card: 'payment_receipt',
   insurance: 'insurance_cover_note',
   roadworthiness: 'inspection_certificate',
   permit: 'permit',
