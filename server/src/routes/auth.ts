@@ -9,6 +9,7 @@ import { DUMMY_HASH, newToken, sha256, verifyPassword } from '../security.ts';
 import { SESSION_COOKIE } from '../middleware/auth.ts';
 import { rateLimit } from '../middleware/security.ts';
 import { parse } from '../validation.ts';
+import { isPlatformStaffRole } from '../../../src/domain/platformPermissions.ts';
 
 const loginBody = z.object({
   email: z.string().trim().toLowerCase().max(254),
@@ -19,7 +20,7 @@ const loginBody = z.object({
 /** One message for every failure, so the response never reveals whether an account exists. */
 const BAD_LOGIN = () => new HttpError(401, 'invalid_credentials', 'The email or password is incorrect, or the account is temporarily locked.');
 
-async function authUser(db: Db, userId: string): Promise<AuthUser> {
+export async function authUser(db: Db, userId: string): Promise<AuthUser> {
   const user = await db.user.findUniqueOrThrow({ where: { id: userId }, include: { memberships: { where: { status: 'active' }, orderBy: { createdAt: 'asc' } } } });
   return {
     id: user.id,
@@ -29,7 +30,8 @@ async function authUser(db: Db, userId: string): Promise<AuthUser> {
     jobTitle: user.jobTitle,
     // The role shown in the shell. The API checks the role per organisation on every request.
     role: (user.memberships[0]?.role ?? 'auditor') as OrganisationRole,
-    platformRole: user.platformAdmin ? 'platform_admin' : undefined,
+    platformRole: user.platformAdmin && isPlatformStaffRole(user.platformRole) ? user.platformRole : undefined,
+    emailVerified: !!user.emailVerifiedAt,
     organisationIds: user.memberships.map((m) => m.organisationId),
     lastSignInAt: user.lastSignInAt?.toISOString(),
   };
@@ -89,14 +91,6 @@ export function authRoutes(db: Db, env: Env): Router {
     res.clearCookie(SESSION_COOKIE, cookieOptions());
     res.status(204).end();
   });
-
-  // Password reset and invitations need an email provider. Until one is
-  // configured the API says so rather than pretending a message was sent.
-  const notConfigured = (_req: Request, _res: Response) => {
-    throw new HttpError(501, 'email_not_configured', 'Email delivery is not configured on this server. Ask your organisation administrator to reset your access.');
-  };
-  r.post('/password/forgot', notConfigured);
-  r.post('/password/reset', notConfigured);
 
   return r;
 }

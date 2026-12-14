@@ -61,7 +61,7 @@ function userFromEmail(email: string): AuthUser {
     jobTitle: isPlatform ? 'Platform Administrator' : demoRole ? ROLE_LABEL[demoRole] : 'Compliance Manager',
     // Platform staff have no customer role. Under a customer's support grant they read as an auditor.
     role: isPlatform ? 'auditor' : (demoRole ?? 'organisation_admin'),
-    platformRole: isPlatform ? 'platform_admin' : undefined,
+    platformRole: isPlatform ? 'super_admin' : undefined,
     // Platform staff belong to no customer organisation; access comes only from grants.
     organisationIds: isPlatform ? [] : MOCK_ORGANISATIONS.map((o) => o.id),
     lastSignInAt: new Date().toISOString(),

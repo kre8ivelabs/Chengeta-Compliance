@@ -11,13 +11,20 @@ import { authRoutes } from './routes/auth.ts';
 import { fleetRoutes } from './routes/fleet.ts';
 import { complianceRoutes } from './routes/compliance.ts';
 import { documentDownloadRoute, documentRoutes } from './routes/documents.ts';
-import { myOrganisationsRoute, organisationRoutes, platformRoutes } from './routes/organisation.ts';
+import { myOrganisationsRoute, organisationRoutes } from './routes/organisation.ts';
+import { accountRoutes, verificationRoutes } from './routes/accounts.ts';
+import { memberRoutes } from './routes/members.ts';
+import { onboardingRoutes } from './routes/onboarding.ts';
+import { billingRoutes } from './routes/billing.ts';
+import { supportRoutes } from './routes/support.ts';
+import { platformAdminRoutes } from './routes/platformAdmin.ts';
 import { healthRoutes } from './routes/health.ts';
 import { notPortedRoutes } from './routes/notPorted.ts';
 import { paymentRoutes } from './routes/payments.ts';
 import { platformPaymentRoutes } from './routes/platformPayments.ts';
 import { providerAdapters } from './payments/providers.ts';
 import { webhookRoutes } from './payments/webhooks.ts';
+import { assertModule, assertWritable } from './commercial.ts';
 
 export interface AppDeps {
   db: Db;
@@ -48,20 +55,47 @@ export function createApp({ db, env, storage = localStorage(env.STORAGE_DIR), lo
   api.use(loadSession(db));
 
   api.use('/auth', authRoutes(db, env));
+  // Public: registration, email verification, invitation acceptance, password reset.
+  api.use(accountRoutes(db, env));
 
   // Signed-in routes that are not tied to one organisation.
   api.use(requireAuth);
   api.use(myOrganisationsRoute(db));
+  api.use(verificationRoutes(db, env));
   api.use(documentDownloadRoute(db, env, storage));
   api.use('/platform', platformPaymentRoutes(db, adapters));
-  api.use('/platform', platformRoutes(db));
+  api.use('/platform', platformAdminRoutes(db, env));
 
   // Everything below is tenant data: membership (or a customer-granted support grant) is checked on every request.
   api.use(requireTenant(db));
+  // Plan entitlements: a module outside the organisation's plan (or removed by CHENGETA) answers 403 not_in_plan.
+  for (const [prefix, module] of [['/vehicles', 'compliance_register'], ['/drivers', 'compliance_register'], ['/compliance', 'compliance_register'], ['/documents', 'documents']] as const) {
+    api.use(prefix, async (req, _res, next) => {
+      try {
+        await assertModule(db, req.tenant!.orgId, module);
+        next();
+      } catch (e) {
+        next(e);
+      }
+    });
+  }
   api.use(fleetRoutes(db));
   api.use(complianceRoutes(db));
   api.use(documentRoutes(db, env, storage));
   api.use(organisationRoutes(db));
+  api.use(memberRoutes(db, env));
+  api.use(onboardingRoutes(db));
+  api.use(billingRoutes(db));
+  api.use(supportRoutes(db));
+  // Payment changes follow the same read-only rule as records (ended trial, suspension).
+  api.use('/payments', async (req, _res, next) => {
+    try {
+      if (req.method !== 'GET' && !req.path.startsWith('/simulator')) await assertWritable(db, req.tenant!.orgId);
+      next();
+    } catch (e) {
+      next(e);
+    }
+  });
   api.use(paymentRoutes(db, env, adapters));
   api.use(notPortedRoutes());
   api.use((_req, _res, next) => next(new HttpError(404, 'not_found', 'This endpoint does not exist.')));

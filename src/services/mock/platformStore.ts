@@ -432,7 +432,7 @@ export function actorName(): string {
 }
 
 export function isPlatformSession(): boolean {
-  return readMockSession()?.user.platformRole === 'platform_admin';
+  return !!readMockSession()?.user.platformRole;
 }
 
 export function requirePlatformAdmin(): void {

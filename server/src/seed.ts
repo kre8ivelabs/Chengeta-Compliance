@@ -3,6 +3,8 @@ import { hashPassword } from './security.ts';
 import { createDefaultSettings } from '../../src/domain/settings.ts';
 import { DEFAULT_PLANS } from '../../src/domain/entitlements.ts';
 import { ensureProviders } from './routes/payments.ts';
+import { ensurePlans } from './plans.ts';
+import { PLATFORM_ROLE_LABEL } from '../../src/domain/platformPermissions.ts';
 import type { OrganisationRole } from '../../src/types/auth.ts';
 
 /**
@@ -16,22 +18,6 @@ const password = process.env.SEED_PASSWORD;
 if (!password || password.length < 12) throw new Error('Set SEED_PASSWORD (at least 12 characters) to seed sample users.');
 
 const db = createDb(url);
-
-/**
- * Plans come from the shared catalogue (src/domain/entitlements.ts): the
- * initial proposed prices and limits, which CHENGETA staff then configure.
- * This server enforces the included vehicle and user numbers; charging for
- * extra vehicles runs in demonstration mode only so far.
- */
-const PLANS = DEFAULT_PLANS.map((p) => ({
-  code: p.code,
-  name: p.name,
-  priceMinor: p.monthlyPriceMinor,
-  currency: p.monthlyPriceMinor == null ? null : p.currency,
-  maxVehicles: p.includedVehicles,
-  maxUsers: p.includedUsers,
-  features: [...p.modules],
-}));
 
 const ROLES: [OrganisationRole, string, string][] = [
   ['organisation_admin', 'admin', 'Administrator'],
@@ -47,33 +33,41 @@ const inDays = (n: number) => iso(new Date(Date.now() + n * 86_400_000));
 
 async function main() {
   const hash = await hashPassword(password!);
-  for (const p of PLANS) await db.plan.upsert({ where: { code: p.code }, create: p, update: { name: p.name, priceMinor: p.priceMinor, currency: p.currency, maxVehicles: p.maxVehicles, maxUsers: p.maxUsers, features: p.features } });
+  await ensurePlans(db);
+  // Development databases created before plan versioning: fill the new fields of plans nobody has edited.
+  for (const p of DEFAULT_PLANS) {
+    await db.plan.updateMany({ where: { code: p.code, version: 1, updatedBy: 'System' }, data: { description: p.description, priceMinor: p.monthlyPriceMinor, currency: p.currency, maxVehicles: p.includedVehicles, maxUsers: p.includedUsers, additionalVehicleMinor: p.additionalVehicleMinor, customAgreement: p.customAgreement, features: [...p.modules], restrictions: p.restrictions, trialDays: p.trialDays } });
+  }
   // Plans no longer offered stay for existing subscriptions but cannot be chosen.
-  await db.plan.updateMany({ where: { code: { notIn: PLANS.map((p) => p.code) } }, data: { active: false } });
+  await db.plan.updateMany({ where: { code: { notIn: DEFAULT_PLANS.map((p) => p.code) } }, data: { active: false } });
   // CHENGETA collects only its own invoices. Third-party beneficiaries are added by staff once arrangements exist.
   await db.beneficiary.upsert({ where: { id: 'ben-chengeta' }, create: { id: 'ben-chengeta', name: 'CHENGETA TECHNOLOGIES', type: 'chengeta', settlement: 'chengeta_collection', currencies: ['USD', 'ZWG'] }, update: {} });
   await ensureProviders(db);
   const professional = await db.plan.findUniqueOrThrow({ where: { code: 'professional' } });
 
-  await db.user.upsert({
-    where: { email: 'platform.support@chengeta.example' },
-    create: { email: 'platform.support@chengeta.example', firstName: 'Platform', lastName: 'Support', jobTitle: 'CHENGETA Support', passwordHash: hash, platformAdmin: true },
-    update: {},
-  });
+  // One CHENGETA staff account per platform role (sample accounts for development and staging).
+  for (const [prefix, role] of [['platform.admin', 'super_admin'], ['platform.operations', 'operations_admin'], ['platform.finance', 'finance_admin'], ['platform.support', 'support_officer'], ['platform.auditor', 'auditor']] as const) {
+    const email = `${prefix}@chengeta.example`;
+    await db.user.upsert({
+      where: { email },
+      create: { email, firstName: 'Platform', lastName: PLATFORM_ROLE_LABEL[role].replace('Platform ', ''), jobTitle: PLATFORM_ROLE_LABEL[role], passwordHash: hash, platformAdmin: true, platformRole: role, emailVerifiedAt: new Date() },
+      update: { platformAdmin: true, platformRole: role },
+    });
+  }
 
   for (const [slug, name, short, city] of [
     ['harare', 'Sample Logistics (Private) Limited', 'SLG', 'Harare'],
     ['bulawayo', 'Second Sample Transport (Private) Limited', 'SST', 'Bulawayo'],
   ] as const) {
     if (await db.organisation.findFirst({ where: { name } })) continue;
-    const org = await db.organisation.create({ data: { name, shortName: short, industry: 'Transport & logistics', city, fleetSize: '26-100' } });
+    const org = await db.organisation.create({ data: { name, shortName: short, industry: 'Transport & logistics', city, fleetSize: 'medium', normalisedName: name.toLowerCase() } });
     const settings = createDefaultSettings({ legalName: name, tradingName: name.replace(' (Private) Limited', ''), registrationNumber: '', taxNumber: '', industry: 'Transport & logistics', address: '', city, country: 'Zimbabwe', phone: '', email: '' });
     await db.organisationSettings.create({ data: { organisationId: org.id, data: { ...settings, departments: ['Operations', 'Distribution'], updatedBy: 'System' } as object } });
-    await db.subscription.create({ data: { organisationId: org.id, planId: professional.id, status: 'trialing', trialEndsAt: new Date(Date.now() + 30 * 86_400_000) } });
+    await db.subscription.create({ data: { organisationId: org.id, planId: professional.id, status: 'trialing', trialEndsAt: new Date(Date.now() + 30 * 86_400_000), currentPeriodEnd: new Date(Date.now() + 30 * 86_400_000) } });
 
     for (const [role, prefix, title] of ROLES) {
       const email = `${prefix}.${slug}@chengeta.example`;
-      const user = await db.user.upsert({ where: { email }, create: { email, firstName: title.split(' ')[0]!, lastName: slug === 'harare' ? 'Moyo' : 'Ncube', jobTitle: title, passwordHash: hash }, update: {} });
+      const user = await db.user.upsert({ where: { email }, create: { email, firstName: title.split(' ')[0]!, lastName: slug === 'harare' ? 'Moyo' : 'Ncube', jobTitle: title, passwordHash: hash, emailVerifiedAt: new Date() }, update: {} });
       await db.membership.create({ data: { userId: user.id, organisationId: org.id, role } });
     }
 

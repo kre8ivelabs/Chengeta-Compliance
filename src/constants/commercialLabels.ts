@@ -7,6 +7,7 @@ export const SUBSCRIPTION_STATUS_LABEL: Record<SubscriptionStatus, string> = {
   past_due: 'Payment overdue',
   suspended: 'Suspended',
   cancelled: 'Cancelled',
+  expired: 'Trial ended',
 };
 export const SUBSCRIPTION_STATUS_TONE: Record<SubscriptionStatus, BadgeTone> = {
   trialing: 'brand',
@@ -14,6 +15,7 @@ export const SUBSCRIPTION_STATUS_TONE: Record<SubscriptionStatus, BadgeTone> = {
   past_due: 'warning',
   suspended: 'danger',
   cancelled: 'neutral',
+  expired: 'neutral',
 };
 
 export const INVOICE_STATUS_LABEL: Record<InvoiceStatus, string> = {
@@ -62,15 +64,19 @@ export const TICKET_PRIORITY_TONE: Record<TicketPriority, BadgeTone> = { low: 'n
 
 export const TICKET_STATUS_LABEL: Record<TicketStatus, string> = {
   open: 'Open',
+  assigned: 'Assigned',
   in_progress: 'In progress',
-  awaiting_customer: 'Awaiting your reply',
+  waiting_for_customer: 'Waiting for customer',
+  escalated: 'Escalated',
   resolved: 'Resolved',
   closed: 'Closed',
 };
 export const TICKET_STATUS_TONE: Record<TicketStatus, BadgeTone> = {
   open: 'brand',
+  assigned: 'brand',
   in_progress: 'brand',
-  awaiting_customer: 'warning',
+  waiting_for_customer: 'warning',
+  escalated: 'danger',
   resolved: 'success',
   closed: 'neutral',
 };

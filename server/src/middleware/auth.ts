@@ -19,6 +19,7 @@ export function loadSession(db: Db) {
       name: `${session.user.firstName} ${session.user.lastName}`,
       email: session.user.email,
       platformAdmin: session.user.platformAdmin,
+      platformRole: session.user.platformAdmin ? session.user.platformRole : null,
     };
     next();
   };

@@ -121,7 +121,7 @@ export interface CustomTerms {
 
 // ---------------- Subscriptions ----------------
 
-export type SubscriptionStatus = 'trialing' | 'active' | 'past_due' | 'suspended' | 'cancelled';
+export type SubscriptionStatus = 'trialing' | 'active' | 'past_due' | 'suspended' | 'cancelled' | 'expired';
 
 export interface Subscription {
   organisationId: string;
@@ -277,6 +277,16 @@ export interface BillingOverview {
   paymentOptions: { providerName: string; mode: ProviderMode; channels: PaymentChannel[] }[];
   /** Bank details for manual payment, as configured by CHENGETA. Null until configured. */
   manualPaymentInstructions: string | null;
+  /**
+   * Activation invoice awaiting confirmed payment. The subscription becomes
+   * active only when CHENGETA confirms payment of this invoice, never because
+   * the customer reported one.
+   */
+  pendingActivationInvoiceId?: string | null;
+  /** Modules the organisation can use (plan plus any CHENGETA override). */
+  modules?: ModuleKey[];
+  /** Organisation account status set by CHENGETA. */
+  accountStatus?: AccountStatus;
 }
 
 // ---------------- Registration and onboarding ----------------
@@ -347,7 +357,12 @@ export interface FleetImportRow {
   /** What the row would create, for display. */
   label: string;
   messages: string[];
+  /** The row's values after column mapping, for the failed-row report. */
+  values?: Record<string, string>;
 }
+
+/** Template column → column name in the customer's file. Unmapped columns are read by their own name. */
+export type ImportColumnMapping = Record<string, string>;
 
 export interface FleetImportResult {
   kind: ImportKind;
@@ -355,19 +370,39 @@ export interface FleetImportResult {
   rows: FleetImportRow[];
   created: number;
   counts: Record<ImportRowStatus, number>;
+  /** Set when rows were imported: the import-history entry. */
+  batchId?: string | null;
+}
+
+/** One committed import, kept in the import history. */
+export interface ImportBatchSummary {
+  id: string;
+  kind: ImportKind;
+  fileName: string;
+  totalRows: number;
+  created: number;
+  duplicates: number;
+  invalid: number;
+  createdBy: string;
+  createdAt: string;
 }
 
 // ---------------- Support ----------------
 
 export type TicketCategory = 'technical' | 'account_access' | 'billing' | 'data_import' | 'compliance_records' | 'integrations' | 'feature_request' | 'other';
 export type TicketPriority = 'low' | 'normal' | 'high' | 'urgent';
-export type TicketStatus = 'open' | 'in_progress' | 'awaiting_customer' | 'resolved' | 'closed';
+export type TicketStatus = 'open' | 'assigned' | 'in_progress' | 'waiting_for_customer' | 'escalated' | 'resolved' | 'closed';
+
+/** Days after resolution during which the customer may reopen a ticket. */
+export const TICKET_REOPEN_DAYS = 14;
 
 export interface TicketAttachment {
   id: string;
   name: string;
   sizeBytes: number;
   mimeType: string;
+  /** Set when the attachment is a document from the organisation's Document Centre. */
+  documentId?: string;
 }
 
 export interface TicketComment {
@@ -377,6 +412,8 @@ export interface TicketComment {
   text: string;
   at: string;
   attachments: TicketAttachment[];
+  /** Internal CHENGETA note. Never sent to the customer. */
+  internal?: boolean;
 }
 
 export interface TicketEvent {
@@ -400,9 +437,15 @@ export interface SupportTicket {
   updatedAt: string;
   /** CHENGETA support agent. */
   assignee: string | null;
+  assigneeId?: string | null;
   comments: TicketComment[];
   history: TicketEvent[];
   resolution: string | null;
+  firstResponseAt?: string | null;
+  resolvedAt?: string | null;
+  escalatedAt?: string | null;
+  /** Whether the customer may reopen it now. */
+  canReopen?: boolean;
 }
 
 export interface NewTicketInput {

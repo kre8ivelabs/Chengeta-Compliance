@@ -26,6 +26,7 @@ import type { Organisation } from '@/types/organisation';
 import type { OrganisationMember } from '@/types/users';
 import type { AuditEvent, ComplianceRecord } from '@/types/records';
 import type { ModuleKey } from '@/types/commercial';
+import { TICKET_REOPEN_DAYS } from '@/types/commercial';
 import { ApiError } from '@/services/api/errors';
 import { ROLE_LABEL } from '@/constants/labels';
 import { addPeriod, ALL_MODULES, downgradeBlockers, effectiveTerms, planRank, subscriptionCharge } from '@/domain/entitlements';
@@ -81,7 +82,7 @@ function requireOrgAdmin(): void {
 function assertMember(orgId: string): void {
   const s = readMockSession();
   if (!s) throw new ApiError(401, { code: 'unauthorised', message: 'Sign in to continue.' });
-  if (s.user.platformRole === 'platform_admin') {
+  if (!!s.user.platformRole) {
     if (!hasActiveGrant(orgId, s.user.email)) throw new ApiError(403, { code: 'forbidden', message: 'You do not have access to this organisation.' });
     return;
   }
@@ -101,7 +102,7 @@ export const mockOrganisationService = {
     const p = platform();
     const planName = (id: string) => (p.subscriptions[id] ? planByCode(p.subscriptions[id]!.planCode).name : 'No plan');
     let ids: string[];
-    if (s.user.platformRole === 'platform_admin') {
+    if (!!s.user.platformRole) {
       // Platform staff see a customer organisation only while that customer's grant is active.
       ids = p.organisations.filter((o) => hasActiveGrant(o.id, s.user.email)).map((o) => o.id);
       for (const id of ids) {
@@ -556,7 +557,16 @@ export const mockAuditService = {
 // Support tickets and help centre (organisation side)
 // =====================================================================
 
-const TICKET_STATUS_LABEL: Record<TicketStatus, string> = { open: 'Open', in_progress: 'In progress', awaiting_customer: 'Awaiting your reply', resolved: 'Resolved', closed: 'Closed' };
+const TICKET_STATUS_LABEL: Record<TicketStatus, string> = { open: 'Open', assigned: 'Assigned', in_progress: 'In progress', waiting_for_customer: 'Waiting for customer', escalated: 'Escalated', resolved: 'Resolved', closed: 'Closed' };
+const TICKET_REOPEN_MS = TICKET_REOPEN_DAYS * 86_400_000;
+
+/** What a customer sees: internal notes removed, reopen eligibility computed. */
+function customerView(t: SupportTicket): SupportTicket {
+  const c = clone(t);
+  c.comments = c.comments.filter((x) => !x.internal);
+  c.canReopen = c.status === 'resolved' && !!c.resolvedAt && Date.now() - new Date(c.resolvedAt).getTime() <= TICKET_REOPEN_MS;
+  return c;
+}
 
 function validateAttachments(list: TicketAttachment[]): TicketAttachment[] {
   if (list.length > 5) throw invalid('Attach at most 5 files.');
@@ -581,7 +591,7 @@ export const mockSupportService = {
   },
   async list(orgId: string): Promise<SupportTicket[]> {
     assertMember(orgId);
-    return mockDelay(clone(platform().tickets.filter((t) => t.organisationId === orgId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))), 200);
+    return mockDelay(platform().tickets.filter((t) => t.organisationId === orgId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(customerView), 200);
   },
   async create(orgId: string, input: NewTicketInput): Promise<SupportTicket> {
     requirePermission('support:write');
@@ -617,15 +627,27 @@ export const mockSupportService = {
   async comment(orgId: string, ticketId: string, text: string, attachments: TicketAttachment[]): Promise<SupportTicket> {
     requirePermission('support:write');
     const t = findTicket(ticketId, orgId);
-    if (t.status === 'closed') throw conflict('This ticket is closed. Open a new ticket and mention this one.');
+    if (t.status === 'closed' || t.status === 'resolved') throw conflict('This ticket is resolved or closed. Reopen it, or open a new ticket and mention this one.');
     if (text.trim().length < 2) throw invalid('Write a reply.', { text: ['Write a reply.'] });
     t.comments.push({ id: newId('tc'), author: actorName(), side: 'customer', text: text.trim(), at: nowIso(), attachments: validateAttachments(attachments) });
-    if (t.status === 'awaiting_customer' || t.status === 'resolved') {
-      t.status = 'open';
-      ticketEvent(t, 'Customer replied; ticket reopened.');
+    if (t.status === 'waiting_for_customer') {
+      t.status = t.assigneeId || t.assignee ? 'in_progress' : 'open';
+      ticketEvent(t, 'Customer replied.');
     } else ticketEvent(t, 'Customer replied.');
     savePlatform();
-    return mockDelay(clone(t), 250);
+    return mockDelay(customerView(t), 250);
+  },
+  async reopen(orgId: string, ticketId: string, reason: string): Promise<SupportTicket> {
+    requirePermission('support:write');
+    const t = findTicket(ticketId, orgId);
+    if (!customerView(t).canReopen) throw conflict(`Only tickets resolved in the last ${TICKET_REOPEN_DAYS} days can be reopened. Open a new ticket instead.`);
+    if (reason.trim().length < 5) throw invalid('Say why the issue is not resolved.', { reason: ['Say why the issue is not resolved.'] });
+    t.comments.push({ id: newId('tc'), author: actorName(), side: 'customer', text: reason.trim(), at: nowIso(), attachments: [] });
+    t.status = t.assigneeId || t.assignee ? 'assigned' : 'open';
+    t.resolvedAt = null;
+    ticketEvent(t, 'Reopened by the customer.');
+    savePlatform();
+    return mockDelay(customerView(t), 250);
   },
   async close(orgId: string, ticketId: string): Promise<SupportTicket> {
     requirePermission('support:write');
@@ -634,7 +656,7 @@ export const mockSupportService = {
     t.status = 'closed';
     ticketEvent(t, `Closed by the customer.`);
     savePlatform();
-    return mockDelay(clone(t), 200);
+    return mockDelay(customerView(t), 200);
   },
 };
 
@@ -775,8 +797,8 @@ function platformOverview(): PlatformOverview {
       return { key, name: list[0]!.name, counts };
     }),
     supportActivity: {
-      open: p.tickets.filter((t) => ['open', 'in_progress'].includes(t.status)).length,
-      awaitingCustomer: p.tickets.filter((t) => t.status === 'awaiting_customer').length,
+      open: p.tickets.filter((t) => ['open', 'assigned', 'in_progress', 'escalated'].includes(t.status)).length,
+      awaitingCustomer: p.tickets.filter((t) => t.status === 'waiting_for_customer').length,
       resolvedLast30Days: p.tickets.filter((t) => t.status === 'resolved' && new Date(t.updatedAt).getTime() >= thirty).length,
       urgent: p.tickets.filter((t) => t.priority === 'urgent' && !['resolved', 'closed'].includes(t.status)).length,
     },
@@ -822,6 +844,8 @@ export const mockPlatformService = {
     if (patch.status && patch.status !== t.status) {
       if (patch.status === 'resolved' && !(patch.resolution ?? t.resolution)?.trim()) throw invalid('Describe the resolution.', { resolution: ['Describe the resolution.'] });
       if (patch.resolution) t.resolution = patch.resolution.trim();
+      if (patch.status === 'resolved') t.resolvedAt = nowIso();
+      if (patch.status === 'escalated') t.escalatedAt = nowIso();
       t.status = patch.status;
       ticketEvent(t, `Status changed to ${TICKET_STATUS_LABEL[patch.status]}.`);
     }
@@ -829,15 +853,18 @@ export const mockPlatformService = {
     return mockDelay(clone(t), 200);
   },
 
-  async replyToTicket(ticketId: string, text: string, awaitCustomer: boolean): Promise<SupportTicket> {
+  async replyToTicket(ticketId: string, text: string, awaitCustomer: boolean, internal = false): Promise<SupportTicket> {
     requirePlatformAdmin();
     const t = findTicket(ticketId);
     if (text.trim().length < 2) throw invalid('Write a reply.', { text: ['Write a reply.'] });
     if (t.status === 'closed') throw conflict('This ticket is closed.');
-    t.comments.push({ id: newId('tc'), author: actorName(), side: 'support', text: text.trim(), at: nowIso(), attachments: [] });
-    if (awaitCustomer) t.status = 'awaiting_customer';
-    else if (t.status === 'open') t.status = 'in_progress';
-    ticketEvent(t, awaitCustomer ? 'Support replied and is waiting for the customer.' : 'Support replied.');
+    t.comments.push({ id: newId('tc'), author: actorName(), side: 'support', text: text.trim(), at: nowIso(), attachments: [], internal });
+    if (!internal) {
+      t.firstResponseAt ??= nowIso();
+      if (awaitCustomer) t.status = 'waiting_for_customer';
+      else if (t.status === 'open' || t.status === 'assigned') t.status = 'in_progress';
+    }
+    ticketEvent(t, internal ? 'Support added an internal note.' : awaitCustomer ? 'Support replied and is waiting for the customer.' : 'Support replied.');
     savePlatform();
     return mockDelay(clone(t), 250);
   },

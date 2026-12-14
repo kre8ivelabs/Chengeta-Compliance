@@ -4,7 +4,8 @@ import type { Db } from '../db.ts';
 import { requirePermission, tenantOf } from '../context.ts';
 import { writeAudit } from '../audit.ts';
 import { auditDtos } from '../auditView.ts';
-import { HttpError, notFound } from '../errors.ts';
+import { HttpError, invalid, notFound } from '../errors.ts';
+import { chassisProblem } from '../../../src/domain/fleetImport.ts';
 import { assertVehicleCapacity, assertWritable } from '../entitlements.ts';
 import { evaluateDriver, evaluateVehicle, evaluationView, loadPolicy, recordView, withDocumentCounts } from '../evaluation.ts';
 import { currentRecords, findDriver, findVehicle, summariseDrivers, summariseVehicles } from '../tenant.ts';
@@ -14,6 +15,15 @@ import { driverInput, newDriverInput, operationalStatus, parse, uuid, vehicleInp
 const today = () => new Date().toISOString().slice(0, 10);
 
 /** Vehicles and drivers. Every query is scoped to the caller's organisation. */
+/** Chassis numbers are validated and unique within an organisation (when given). */
+async function assertChassis(db: Db, orgId: string, chassis: string, exceptId: string | null) {
+  if (!chassis) return;
+  const problem = chassisProblem(chassis);
+  if (problem) throw invalid('Check the chassis number.', { chassisNumber: [problem[0]!.toUpperCase() + problem.slice(1)] });
+  const clash = await db.vehicle.findFirst({ where: { organisationId: orgId, chassisNumber: { equals: chassis.trim(), mode: 'insensitive' }, ...(exceptId ? { id: { not: exceptId } } : {}) }, select: { fleetNumber: true } });
+  if (clash) throw new HttpError(409, 'conflict', 'Another vehicle already has this chassis number.', { chassisNumber: [`Already used by ${clash.fleetNumber}.`] });
+}
+
 export function fleetRoutes(db: Db): Router {
   const r = Router();
 
@@ -34,6 +44,7 @@ export function fleetRoutes(db: Db): Router {
   r.post('/vehicles', async (req, res) => {
     const t = requirePermission(req, 'vehicles:write');
     const input = parse(vehicleInput, req.body);
+    await assertChassis(db, t.orgId, input.chassisNumber, null);
     await assertVehicleCapacity(db, t.orgId);
     if (input.driverId) await findDriver(db, t.orgId, input.driverId);
     const v = await db.vehicle.create({ data: { ...input, organisationId: t.orgId } });
@@ -47,6 +58,7 @@ export function fleetRoutes(db: Db): Router {
     await assertWritable(db, t.orgId);
     const before = await findVehicle(db, t.orgId, req.params.id);
     const input = parse(vehicleInput, req.body);
+    await assertChassis(db, t.orgId, input.chassisNumber, before.id);
     if (input.driverId) await findDriver(db, t.orgId, input.driverId);
     const v = await db.vehicle.update({ where: { id: before.id }, data: input });
     const changes = (['registration', 'department', 'operationalStatus', 'type'] as const)

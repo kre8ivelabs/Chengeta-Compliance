@@ -53,7 +53,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [queryClient]);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ status, user, login, logout, isPlatformAdmin: user?.platformRole === 'platform_admin' }),
+    () => ({ status, user, login, logout, isPlatformAdmin: !!user?.platformRole }),
     [status, user, login, logout],
   );
 

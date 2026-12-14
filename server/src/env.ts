@@ -27,6 +27,19 @@ const schema = z.object({
   RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(10).default(300),
   /** Sign-in attempts per minute per client address. */
   LOGIN_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).default(10),
+  /** Registrations per hour per client address. */
+  REGISTRATION_RATE_LIMIT_PER_HOUR: z.coerce.number().int().min(1).default(10),
+  /** How often the server runs the subscription cycle (minutes). 0 turns it off (run POST /platform/jobs/subscription-cycle instead). */
+  SUBSCRIPTION_CYCLE_MINUTES: z.coerce.number().int().min(0).max(1440).default(60),
+  INVITATION_TTL_DAYS: z.coerce.number().int().min(1).max(30).default(7),
+  VERIFICATION_TTL_HOURS: z.coerce.number().int().min(1).max(168).default(48),
+
+  // ---- Email. No delivery provider is integrated yet: messages are stored in OutboundEmail as "not_sent". ----
+  /**
+   * Development and test only: return activation and verification links in API
+   * responses so the flow can be completed without email. Refused in staging and production.
+   */
+  EMAIL_LINKS_IN_RESPONSE: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
 
   // ---- Payments. Merchant credentials exist only here, never in the database or the web app. ----
   /** Enables the built-in payment simulator. Refused in production. */
@@ -59,6 +72,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     if (!env.WEB_ORIGIN.startsWith('https://') || !env.PUBLIC_API_URL.startsWith('https://')) throw new Error('WEB_ORIGIN and PUBLIC_API_URL must use https in staging and production.');
     if (/[<>]/.test(env.DATABASE_URL)) throw new Error('DATABASE_URL still has a placeholder value.');
   }
+  if (isSecureEnv(env) && env.EMAIL_LINKS_IN_RESPONSE) throw new Error('EMAIL_LINKS_IN_RESPONSE must be false in staging and production: links must reach only the account owner.');
   if (env.NODE_ENV === 'production' && env.PAYMENT_SIMULATOR_ENABLED) throw new Error('PAYMENT_SIMULATOR_ENABLED must be false in production: the simulator moves no money.');
   if (env.PAYMENT_SIMULATOR_ENABLED && (env.PAYMENT_SIMULATOR_WEBHOOK_SECRET ?? '').length < 32) throw new Error('PAYMENT_SIMULATOR_WEBHOOK_SECRET must be at least 32 characters when the simulator is enabled.');
   return env;

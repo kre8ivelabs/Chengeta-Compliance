@@ -83,7 +83,7 @@ function session() {
 
 function member(orgId: string) {
   const s = session();
-  if (s.user.platformRole === 'platform_admin') throw forbidden('CHENGETA staff cannot see or act on customer payments.');
+  if (!!s.user.platformRole) throw forbidden('CHENGETA staff cannot see or act on customer payments.');
   if (!s.user.organisationIds.includes(orgId)) throw forbidden('You do not have access to this organisation.');
   ensurePaymentsData(orgId);
   return s;

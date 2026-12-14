@@ -26,7 +26,6 @@ export const NOT_PORTED = [
   '/payments/fee-schedule',
   '/payments/quotations',
   '/payments/reconciliation',
-  '/billing',
 ] as const;
 
 export function notPortedRoutes(): Router {

@@ -2,6 +2,7 @@ import { Router, type Request } from 'express';
 import { z } from 'zod';
 import type { Db } from '../db.ts';
 import { authOf } from '../context.ts';
+import { requirePlatform } from '../platform.ts';
 import { forbidden, invalid, notFound } from '../errors.ts';
 import { parse } from '../validation.ts';
 import type { ProviderAdapter } from '../payments/providers.ts';
@@ -23,7 +24,21 @@ const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable();
  */
 export function platformPaymentRoutes(db: Db, adapters: Map<string, ProviderAdapter>): Router {
   const r = Router();
-  r.use((req, _res, next) => (authOf(req).platformAdmin ? next() : next(forbidden('CHENGETA staff only.'))));
+  // Reading needs billing oversight or integration management; changing needs integration management.
+  r.use(['/payments', '/payment-providers', '/beneficiaries'], (req, _res, next) => {
+    try {
+      if (req.method === 'GET') {
+        try {
+          requirePlatform(req, 'platform:integrations:manage');
+        } catch {
+          requirePlatform(req, 'platform:billing:read');
+        }
+      } else requirePlatform(req, 'platform:integrations:manage');
+      next();
+    } catch (e) {
+      next(e);
+    }
+  });
 
   r.get('/payments', async (_req, res) => {
     await ensureProviders(db);

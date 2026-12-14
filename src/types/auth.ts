@@ -6,8 +6,8 @@ export type OrganisationRole =
   | 'operations_manager'
   | 'auditor';
 
-/** Platform roles belong to CHENGETA TECHNOLOGIES staff, never to customers. */
-export type PlatformRole = 'platform_admin';
+/** Platform roles belong to CHENGETA TECHNOLOGIES staff, never to customers. See src/domain/platformPermissions.ts. */
+export type PlatformRole = 'super_admin' | 'operations_admin' | 'finance_admin' | 'support_officer' | 'auditor';
 
 export interface AuthUser {
   id: string;
@@ -19,6 +19,8 @@ export interface AuthUser {
   platformRole?: PlatformRole;
   organisationIds: string[];
   lastSignInAt?: string;
+  /** False until the address is confirmed through the activation link. */
+  emailVerified?: boolean;
 }
 
 export interface Session {

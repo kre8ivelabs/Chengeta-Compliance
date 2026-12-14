@@ -26,14 +26,21 @@ enum VerificationStatus {
 }
 
 model Organisation {
-  id        String   @id @default(uuid())
-  name      String
-  shortName String
-  industry  String   @default("")
-  city      String   @default("")
-  country   String   @default("Zimbabwe")
-  fleetSize String   @default("1-25")
-  createdAt DateTime @default(now())
+  id                 String   @id @default(uuid())
+  name               String
+  shortName          String
+  industry           String   @default("")
+  city               String   @default("")
+  country            String   @default("Zimbabwe")
+  fleetSize          String   @default("1-25")
+  /// Lower-cased, whitespace-collapsed legal name. Prevents duplicate registrations.
+  normalisedName     String?  @unique
+  /// Company registration number, when given. Unique so a retry cannot register twice.
+  registrationNumber String?  @unique
+  /// active | suspended. Suspension (by CHENGETA, with a reason) makes the account read-only.
+  accountStatus      String   @default("active")
+  suspendedReason    String?
+  createdAt          DateTime @default(now())
 
   memberships   Membership[]
   vehicles      Vehicle[]
@@ -47,19 +54,23 @@ model Organisation {
 }
 
 model User {
-  id            String    @id @default(uuid())
-  email         String    @unique
-  firstName     String
-  lastName      String
-  jobTitle      String    @default("")
-  passwordHash  String
+  id              String    @id @default(uuid())
+  email           String    @unique
+  firstName       String
+  lastName        String
+  jobTitle        String    @default("")
+  passwordHash    String
   /// CHENGETA staff only. Gives no access to customer data on its own.
-  platformAdmin Boolean   @default(false)
-  status        String    @default("active")
-  failedLogins  Int       @default(0)
-  lockedUntil   DateTime?
-  lastSignInAt  DateTime?
-  createdAt     DateTime  @default(now())
+  platformAdmin   Boolean   @default(false)
+  /// super_admin | operations_admin | finance_admin | support_officer | auditor. Null for customers.
+  platformRole    String?
+  /// invited | pending_verification | active | deactivated
+  status          String    @default("active")
+  emailVerifiedAt DateTime?
+  failedLogins    Int       @default(0)
+  lockedUntil     DateTime?
+  lastSignInAt    DateTime?
+  createdAt       DateTime  @default(now())
 
   memberships Membership[]
   sessions    Session[]
@@ -233,31 +244,52 @@ model OrganisationSettings {
 
 /// Commercial plans. Prices are configured by CHENGETA staff, never hard-coded.
 model Plan {
-  id            String         @id @default(uuid())
-  code          String         @unique
-  name          String
+  id                     String         @id @default(uuid())
+  code                   String         @unique
+  name                   String
   /// Null until CHENGETA sets a price. Minor units (cents).
-  priceMinor    Int?
-  currency      String?
-  billingPeriod String         @default("monthly")
-  maxVehicles   Int?
-  maxUsers      Int?
-  features      String[]
-  active        Boolean        @default(true)
-  subscriptions Subscription[]
+  priceMinor             Int?
+  currency               String?
+  billingPeriod          String         @default("monthly")
+  maxVehicles            Int?
+  maxUsers               Int?
+  features               String[]
+  active                 Boolean        @default(true)
+  description            String         @default("")
+  annualPriceMinor       Int?
+  additionalVehicleMinor Int?
+  customAgreement        Boolean        @default(false)
+  restrictions           String[]       @default([])
+  trialDays              Int            @default(30)
+  /// Increases with every change. Invoices copy the lines and record the version used.
+  version                Int            @default(1)
+  updatedAt              DateTime       @default(now()) @updatedAt
+  updatedBy              String         @default("System")
+  subscriptions          Subscription[]
 }
 
 model Subscription {
-  id               String       @id @default(uuid())
-  organisationId   String       @unique
-  planId           String
-  status           String       @default("trialing")
-  trialEndsAt      DateTime?
-  currentPeriodEnd DateTime?
-  createdAt        DateTime     @default(now())
-  updatedAt        DateTime     @updatedAt
-  organisation     Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
-  plan             Plan         @relation(fields: [planId], references: [id])
+  id                 String       @id @default(uuid())
+  organisationId     String       @unique
+  planId             String
+  /// trialing | active | past_due | suspended | cancelled | expired
+  status             String       @default("trialing")
+  billingPeriod      String       @default("monthly")
+  trialEndsAt        DateTime?
+  currentPeriodStart DateTime     @default(now())
+  currentPeriodEnd   DateTime?
+  /// { planCode, billingPeriod, effectiveAt, requestedBy }
+  scheduledChange    Json?
+  cancelAtPeriodEnd  Boolean      @default(false)
+  /// Custom terms recorded by CHENGETA staff (Enterprise or negotiated).
+  customTerms        Json?
+  /// Module overrides recorded by CHENGETA staff: { add: ModuleKey[], remove: ModuleKey[], reason }
+  moduleOverrides    Json?
+  version            Int          @default(0)
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+  organisation       Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  plan               Plan         @relation(fields: [planId], references: [id])
 }
 
 /// Time-boxed access for CHENGETA support, granted by the customer.
@@ -515,4 +547,238 @@ model PlatformAuditEvent {
   action         String
   organisationId String?
   summary        String
+}
+
+// ---------------------------------------------------------------------
+// Phase 7: onboarding, invitations, imports, CHENGETA billing, support.
+// ---------------------------------------------------------------------
+
+/// Platform-wide commercial settings (one row, id "default").
+model CommercialSettings {
+  id                        String   @id
+  annualDiscountPercent     Int      @default(10)
+  paymentTermsDays          Int      @default(14)
+  pastDueGraceDays          Int      @default(14)
+  manualPaymentInstructions String?
+  version                   Int      @default(1)
+  updatedAt                 DateTime @default(now()) @updatedAt
+  updatedBy                 String   @default("System")
+}
+
+/// Every pricing change, kept forever (append-only trigger).
+model PricingChange {
+  id      String   @id @default(uuid())
+  at      DateTime @default(now())
+  actorId String
+  actor   String
+  subject String
+  version Int
+  changes Json
+  reason  String
+}
+
+/// Retried registrations with the same key return the first result instead of creating twice.
+model RegistrationAttempt {
+  idempotencyKey String   @id
+  organisationId String
+  userId         String
+  createdAt      DateTime @default(now())
+}
+
+/// One-time tokens (email verification, password reset). Only the SHA-256 is stored.
+model EmailToken {
+  id        String    @id @default(uuid())
+  userId    String
+  purpose   String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, purpose])
+}
+
+model Invitation {
+  id             String    @id @default(uuid())
+  organisationId String
+  userId         String
+  email          String
+  name           String
+  role           OrgRole
+  department     String?
+  tokenHash      String    @unique
+  expiresAt      DateTime
+  acceptedAt     DateTime?
+  revokedAt      DateTime?
+  invitedById    String
+  invitedBy      String
+  createdAt      DateTime  @default(now())
+
+  @@index([organisationId])
+}
+
+/// Email that the application wanted to send. No email provider is connected
+/// yet, so rows stay "not_sent"; nothing claims an email was delivered.
+model OutboundEmail {
+  id             String   @id @default(uuid())
+  organisationId String?
+  to             String
+  template       String
+  subject        String
+  status         String   @default("not_sent")
+  createdAt      DateTime @default(now())
+}
+
+model ImportBatch {
+  id             String   @id @default(uuid())
+  organisationId String
+  kind           String
+  fileName       String   @default("")
+  mapping        Json?
+  totalRows      Int
+  created        Int
+  duplicates     Int
+  invalid        Int
+  /// Rows that were not imported, with their original values and reasons.
+  failedRows     Json
+  createdById    String
+  createdBy      String
+  createdAt      DateTime @default(now())
+
+  @@index([organisationId, createdAt])
+}
+
+model SubscriptionEvent {
+  id             String   @id @default(uuid())
+  organisationId String
+  at             DateTime @default(now())
+  actor          String
+  type           String
+  summary        String
+
+  @@index([organisationId, at])
+}
+
+/// Ledger A: CHENGETA's own invoices. Never mixed with third-party obligations.
+/// Lines and totals are frozen at issue (database trigger).
+model SubscriptionInvoice {
+  id                String    @id @default(uuid())
+  number            String    @unique
+  organisationId    String
+  kind              String
+  planCode          String?
+  planName          String?
+  pricingVersion    Int?
+  periodStart       DateTime?
+  periodEnd         DateTime?
+  issuedAt          DateTime  @default(now())
+  dueDate           String
+  lines             Json
+  subtotalMinor     Int
+  totalMinor        Int
+  currency          String
+  paidMinor         Int       @default(0)
+  creditedMinor     Int       @default(0)
+  /// issued | partially_paid | payment_reported | paid | overdue | void
+  status            String    @default("issued")
+  paymentReference  String?
+  paymentReportedAt DateTime?
+  paymentReportedBy String?
+  paidAt            DateTime?
+  voidReason        String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([organisationId])
+}
+
+/// A confirmed payment against a CHENGETA invoice. Only CHENGETA finance (or a
+/// provider confirmation) creates these; a customer's report never does.
+model InvoicePayment {
+  id             String   @id @default(uuid())
+  receiptNumber  String   @unique
+  organisationId String
+  invoiceId      String
+  amountMinor    Int
+  currency       String
+  method         String
+  reference      String
+  confirmation   String
+  confirmedById  String
+  confirmedBy    String
+  reason         String
+  confirmedAt    DateTime @default(now())
+
+  @@unique([invoiceId, reference])
+  @@index([organisationId])
+}
+
+model SupportTicket {
+  id              String    @id @default(uuid())
+  number          String    @unique
+  organisationId  String
+  subject         String
+  category        String
+  priority        String
+  /// open | assigned | in_progress | waiting_for_customer | escalated | resolved | closed
+  status          String    @default("open")
+  createdById     String
+  createdBy       String
+  assigneeId      String?
+  assignee        String?
+  resolution      String?
+  firstResponseAt DateTime?
+  resolvedAt      DateTime?
+  closedAt        DateTime?
+  escalatedAt     DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([organisationId])
+  @@index([assigneeId])
+}
+
+/// visibility "public" is shown to the customer; "internal" only to CHENGETA staff.
+model TicketMessage {
+  id             String   @id @default(uuid())
+  ticketId       String
+  organisationId String
+  authorId       String
+  author         String
+  side           String
+  visibility     String   @default("public")
+  text           String
+  attachments    Json     @default("[]")
+  at             DateTime @default(now())
+
+  @@index([ticketId])
+}
+
+model TicketEvent {
+  id         String   @id @default(uuid())
+  ticketId   String
+  at         DateTime @default(now())
+  actor      String
+  summary    String
+  /// internal events are hidden from the customer.
+  visibility String   @default("public")
+
+  @@index([ticketId])
+}
+
+/// A CHENGETA request to see a customer's workspace; nothing is granted until the customer decides.
+model SupportAccessRequest {
+  id             String    @id @default(uuid())
+  organisationId String
+  platformUserId String
+  requestedBy    String
+  requestedEmail String
+  reason         String
+  status         String    @default("pending")
+  decidedBy      String?
+  decidedAt      DateTime?
+  grantId        String?
+  createdAt      DateTime  @default(now())
+
+  @@index([organisationId])
 }

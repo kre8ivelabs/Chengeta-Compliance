@@ -8,6 +8,8 @@ import { createDb, type Db } from '../src/db.ts';
 import { loadEnv, type Env } from '../src/env.ts';
 import { hashPassword } from '../src/security.ts';
 import type { OrganisationRole } from '../../src/types/auth.ts';
+import type { PlatformStaffRole } from '../../src/domain/platformPermissions.ts';
+import { ALL_MODULES } from '../../src/domain/entitlements.ts';
 
 export const PASSWORD = 'integration-test-password';
 export const WEB = 'http://localhost:5173';
@@ -22,6 +24,8 @@ export function testEnv(overrides: Record<string, string> = {}): Env {
     LOGIN_MAX_ATTEMPTS: '3',
     LOGIN_RATE_LIMIT_PER_MINUTE: '1000',
     RATE_LIMIT_PER_MINUTE: '100000',
+    REGISTRATION_RATE_LIMIT_PER_HOUR: '1000',
+    EMAIL_LINKS_IN_RESPONSE: 'true',
     ...overrides,
   });
 }
@@ -37,17 +41,17 @@ export interface Fixture {
 }
 
 /** Creates an organisation with one user per role, one vehicle, one driver and one record. */
-export async function createOrg(db: Db, opts: { maxVehicles?: number | null } = {}): Promise<Fixture> {
+export async function createOrg(db: Db, opts: { maxVehicles?: number | null; maxUsers?: number | null; modules?: string[] } = {}): Promise<Fixture> {
   hash ??= await hashPassword(PASSWORD);
   const tag = randomUUID().slice(0, 8);
   const org = await db.organisation.create({ data: { name: `Org ${tag}`, shortName: tag } });
-  const plan = await db.plan.create({ data: { code: `plan-${tag}`, name: `Plan ${tag}`, maxVehicles: opts.maxVehicles ?? null, features: [] } });
+  const plan = await db.plan.create({ data: { code: `plan-${tag}`, name: `Plan ${tag}`, maxVehicles: opts.maxVehicles ?? null, maxUsers: opts.maxUsers ?? null, features: opts.modules ?? [...ALL_MODULES] } });
   await db.subscription.create({ data: { organisationId: org.id, planId: plan.id, status: 'active' } });
   const roles: OrganisationRole[] = ['organisation_admin', 'compliance_manager', 'fleet_manager', 'finance_officer', 'operations_manager', 'auditor'];
   const users = {} as Record<OrganisationRole, string>;
   for (const role of roles) {
     const email = `${role}.${tag}@test.example`;
-    const u = await db.user.create({ data: { email, firstName: role, lastName: tag, passwordHash: hash } });
+    const u = await db.user.create({ data: { email, firstName: role, lastName: tag, passwordHash: hash, emailVerifiedAt: new Date() } });
     await db.membership.create({ data: { userId: u.id, organisationId: org.id, role } });
     users[role] = email;
   }
@@ -57,10 +61,10 @@ export async function createOrg(db: Db, opts: { maxVehicles?: number | null } = 
   return { orgId: org.id, users, vehicleId: vehicle.id, driverId: driver.id, recordId: record.id };
 }
 
-export async function createPlatformAdmin(db: Db): Promise<string> {
+export async function createPlatformAdmin(db: Db, role: PlatformStaffRole = 'super_admin'): Promise<string> {
   hash ??= await hashPassword(PASSWORD);
-  const email = `platform.${randomUUID().slice(0, 8)}@chengeta.example`;
-  await db.user.create({ data: { email, firstName: 'Support', lastName: 'Staff', passwordHash: hash, platformAdmin: true } });
+  const email = `platform.${role}.${randomUUID().slice(0, 8)}@chengeta.example`;
+  await db.user.create({ data: { email, firstName: 'Staff', lastName: role, passwordHash: hash, platformAdmin: true, platformRole: role, emailVerifiedAt: new Date() } });
   return email;
 }
 
@@ -96,3 +100,28 @@ export async function signIn(app: ReturnType<typeof createApp>, email: string, o
 export const PDF = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n');
 
 export const vehicleBody = (n: string) => ({ fleetNumber: `N-${n}`, registration: `NEW${n}`, make: 'Toyota', model: 'Hilux', year: 2022, type: 'Light commercial vehicle', fuelType: 'Diesel', department: 'Ops' });
+
+/** A complete public registration body with unique names. */
+export function registration(tag = randomUUID().slice(0, 8), over: { email?: string; name?: string; regNo?: string; plan?: string } = {}) {
+  return {
+    organisation: {
+      legalName: over.name ?? `Registered Fleet ${tag} (Private) Limited`,
+      tradingName: '',
+      shortName: 'RF',
+      registrationNumber: over.regNo ?? `REG/${tag}`,
+      taxNumber: '',
+      industry: 'Transport & logistics',
+      address: '1 Test Road',
+      city: 'Harare',
+      country: 'Zimbabwe',
+      phone: '',
+      email: `office.${tag}@test.example`,
+      fleetSize: 'small',
+      departments: ['Operations'],
+      branches: ['Harare'],
+    },
+    administrator: { firstName: 'Ada', lastName: `Admin ${tag}`, email: over.email ?? `admin.${tag}@test.example`, jobTitle: '', password: PASSWORD },
+    planCode: over.plan ?? 'starter',
+  };
+}
+

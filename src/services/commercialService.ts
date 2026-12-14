@@ -70,6 +70,7 @@ const httpSupportService: SupportService = {
   create: (_o, input) => data(apiClient.post('/support/tickets', input)),
   comment: (_o, id, text, attachments) => data(apiClient.post(`/support/tickets/${encodeURIComponent(id)}/comments`, { text, attachments })),
   close: (_o, id) => data(apiClient.post(`/support/tickets/${encodeURIComponent(id)}/close`)),
+  reopen: (_o, id, reason) => data(apiClient.post(`/support/tickets/${encodeURIComponent(id)}/reopen`, { reason })),
 };
 
 export type SupportAccessService = Svc<typeof mockSupportAccessService>;

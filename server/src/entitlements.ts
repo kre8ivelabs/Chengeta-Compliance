@@ -1,40 +1,22 @@
 import type { Db } from './db.ts';
-import { HttpError } from './errors.ts';
+import { assertCapacity, assertWritable as writable, loadSubscription } from './commercial.ts';
 
 /**
- * Plan entitlements, enforced by the API. Limits come from the Plan row that
- * CHENGETA staff configure; nothing here is hard-coded per customer.
+ * Plan entitlements, enforced by the API. Limits come from the Plan row (and
+ * any custom terms) that CHENGETA staff configure. See src/commercial.ts.
  */
 export async function activeSubscription(db: Db, orgId: string) {
-  return db.subscription.findUnique({ where: { organisationId: orgId }, include: { plan: true } });
+  return loadSubscription(db, orgId);
 }
 
-/** Writes are allowed while trialing or active. An ended trial or cancelled plan makes the account read-only. */
 export async function assertWritable(db: Db, orgId: string): Promise<void> {
-  const sub = await activeSubscription(db, orgId);
-  if (!sub) return;
-  const trialOver = sub.status === 'trialing' && sub.trialEndsAt && sub.trialEndsAt < new Date();
-  if (trialOver || sub.status === 'cancelled' || sub.status === 'suspended') {
-    throw new HttpError(402, 'subscription_inactive', 'Your subscription is not active, so records are read-only. An administrator can renew it under Billing.');
-  }
+  await writable(db, orgId);
 }
 
 export async function assertVehicleCapacity(db: Db, orgId: string, adding = 1): Promise<void> {
-  await assertWritable(db, orgId);
-  const sub = await activeSubscription(db, orgId);
-  const max = sub?.plan.maxVehicles;
-  if (max == null) return;
-  const count = await db.vehicle.count({ where: { organisationId: orgId } });
-  if (count + adding > max) {
-    throw new HttpError(402, 'plan_limit', `Your ${sub!.plan.name} plan covers up to ${max} vehicles. An administrator can upgrade under Billing.`);
-  }
+  await assertCapacity(db, orgId, { vehicles: adding });
 }
 
-export async function assertUserCapacity(db: Db, orgId: string): Promise<void> {
-  await assertWritable(db, orgId);
-  const sub = await activeSubscription(db, orgId);
-  const max = sub?.plan.maxUsers;
-  if (max == null) return;
-  const count = await db.membership.count({ where: { organisationId: orgId, status: 'active' } });
-  if (count + 1 > max) throw new HttpError(402, 'plan_limit', `Your ${sub!.plan.name} plan covers up to ${max} users.`);
+export async function assertUserCapacity(db: Db, orgId: string, adding = 1): Promise<void> {
+  await assertCapacity(db, orgId, { users: adding });
 }

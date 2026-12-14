@@ -9,6 +9,8 @@ export interface AuthContext {
   name: string;
   email: string;
   platformAdmin: boolean;
+  /** CHENGETA staff role (src/domain/platformPermissions.ts). Null for customers. */
+  platformRole: string | null;
 }
 
 export interface TenantContext {
