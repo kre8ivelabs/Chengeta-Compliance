@@ -2,6 +2,7 @@ import type { AutomationRule, NotificationChannel } from '../domain/alerts';
 import type { CompliancePolicy } from '../domain/compliance/policy';
 import type { Currency, VehicleType } from './compliance';
 import type { DocumentCategory } from './records';
+import type { OnboardingState } from './commercial';
 
 export const INDUSTRIES = [
   'Transport & logistics',
@@ -52,6 +53,8 @@ export interface OrganisationSettings {
   retention: { documentYears: number; auditYears: number };
   /** Whether CHENGETA support may request time-limited access. */
   allowSupportAccessRequests: boolean;
+  /** Progress through the onboarding checklist. Absent for organisations set up before onboarding existed. */
+  onboarding?: OnboardingState;
   updatedAt: string;
   updatedBy: string;
 }

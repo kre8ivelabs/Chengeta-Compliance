@@ -2,8 +2,7 @@ import { isDemonstrationMode } from '@/config/env';
 import { apiClient } from '@/services/api/client';
 import type { ApiResponse } from '@/types/api';
 import type { Organisation } from '@/types/organisation';
-import { MOCK_ORGANISATIONS } from '@/services/mock/data/organisations';
-import { mockDelay } from '@/services/mock/delay';
+import { mockOrganisationService } from '@/services/mock/commercial.mock';
 
 export interface OrganisationService {
   /** Organisations the signed-in user belongs to. Membership is enforced server-side. */
@@ -11,5 +10,5 @@ export interface OrganisationService {
 }
 
 export const organisationService: OrganisationService = isDemonstrationMode
-  ? { listMine: () => mockDelay(MOCK_ORGANISATIONS, 150) }
+  ? mockOrganisationService
   : { listMine: async () => (await apiClient.get<ApiResponse<Organisation[]>>('/organisations/mine')).data };

@@ -4,6 +4,7 @@ import { ROLE_LABEL } from '@/constants/labels';
 import { ApiError } from '@/services/api/errors';
 import { mockDelay } from './delay';
 import { MOCK_ORGANISATIONS } from './data/organisations';
+import { platform } from './platformStore';
 
 /**
  * DEMONSTRATION AUTHENTICATION — no credentials are stored or checked against
@@ -32,6 +33,20 @@ function titleCase(s: string): string {
 }
 
 function userFromEmail(email: string): AuthUser {
+  // Accounts created through organisation registration belong to that organisation only.
+  const registered = platform().registeredUsers.find((u) => u.email === email);
+  if (registered) {
+    return {
+      id: `usr-${registered.organisationId}-${registered.email}`,
+      firstName: registered.firstName,
+      lastName: registered.lastName,
+      email,
+      jobTitle: registered.jobTitle,
+      role: registered.role,
+      organisationIds: [registered.organisationId],
+      lastSignInAt: new Date().toISOString(),
+    };
+  }
   const local = email.split('@')[0] ?? 'user';
   const parts = local.split(/[._-]+/).filter(Boolean);
   const prefix = parts[0]?.toLowerCase() ?? '';
@@ -44,9 +59,11 @@ function userFromEmail(email: string): AuthUser {
     lastName: titleCase(nameParts[1] ?? 'User'),
     email,
     jobTitle: isPlatform ? 'Platform Administrator' : demoRole ? ROLE_LABEL[demoRole] : 'Compliance Manager',
-    role: demoRole ?? 'organisation_admin',
+    // Platform staff have no customer role. Under a customer's support grant they read as an auditor.
+    role: isPlatform ? 'auditor' : (demoRole ?? 'organisation_admin'),
     platformRole: isPlatform ? 'platform_admin' : undefined,
-    organisationIds: MOCK_ORGANISATIONS.map((o) => o.id),
+    // Platform staff belong to no customer organisation; access comes only from grants.
+    organisationIds: isPlatform ? [] : MOCK_ORGANISATIONS.map((o) => o.id),
     lastSignInAt: new Date().toISOString(),
   };
 }

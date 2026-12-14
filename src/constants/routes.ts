@@ -31,4 +31,7 @@ export const ROUTES = {
   notifications: '/notifications',
   profile: '/account/profile',
   help: '/help',
+  audit: '/admin/audit',
+  onboarding: '/onboarding',
+  register: '/register',
 } as const;

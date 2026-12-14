@@ -38,6 +38,10 @@ const ReportsPage = lazy(() => import('@/features/reports/ReportsPage'));
 const DocumentsPage = lazy(() => import('@/features/documents/pages/DocumentsPage'));
 const NotificationsPage = lazy(() => import('@/features/notifications/NotificationsPage'));
 const ProfilePage = lazy(() => import('@/features/account/ProfilePage'));
+const OrganisationSettingsPage = lazy(() => import('@/features/admin/OrganisationSettingsPage'));
+const UsersPage = lazy(() => import('@/features/admin/UsersPage'));
+const BillingPage = lazy(() => import('@/features/admin/BillingPage'));
+const AuditLogPage = lazy(() => import('@/features/admin/AuditLogPage'));
 const NotFoundPage = lazy(() => import('@/features/errors/NotFoundPage'));
 
 const standalone = (node: ReactNode) => <Suspense fallback={<FullScreenLoader />}>{node}</Suspense>;
@@ -60,6 +64,10 @@ const DELIVERED = new Set<string>([
   ROUTES.finance,
   ROUTES.workflows,
   ROUTES.reports,
+  ROUTES.organisation,
+  ROUTES.users,
+  ROUTES.audit,
+  ROUTES.billing,
 ]);
 
 const plannedModuleRoutes = ALL_NAV_ITEMS.filter((i) => !DELIVERED.has(i.path)).map((item) => ({
@@ -111,6 +119,10 @@ export const router = createBrowserRouter([
               { path: ROUTES.finance, element: <FinancePage /> },
               { path: ROUTES.workflows, element: <WorkflowsPage /> },
               { path: ROUTES.reports, element: <ReportsPage /> },
+              { path: ROUTES.organisation, element: <OrganisationSettingsPage /> },
+              { path: ROUTES.users, element: <UsersPage /> },
+              { path: ROUTES.audit, element: <AuditLogPage /> },
+              { path: ROUTES.billing, element: <BillingPage /> },
               ...plannedModuleRoutes,
               { path: ROUTES.notifications, element: <NotificationsPage /> },
               { path: ROUTES.profile, element: <ProfilePage /> },

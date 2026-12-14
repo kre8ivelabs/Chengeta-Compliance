@@ -13,7 +13,7 @@ import { documentService } from '@/services/documentService';
  * Query keys whose data depends on shared organisation data. Every module
  * reads the same store, so any mutation refreshes all of them.
  */
-const FLEET_KEYS = new Set(['vehicles', 'vehicle', 'drivers', 'driver', 'compliance-profiles', 'dashboard', 'search', 'documents', 'ops', 'alerts', 'intelligence', 'finance', 'reports', 'audit', 'notifications', 'settings', 'admin', 'records', 'members', 'integrations', 'workflows']);
+const FLEET_KEYS = new Set(['vehicles', 'vehicle', 'drivers', 'driver', 'compliance-profiles', 'dashboard', 'search', 'documents', 'ops', 'alerts', 'intelligence', 'finance', 'reports', 'audit', 'notifications', 'settings', 'admin', 'records', 'members', 'integrations', 'workflows', 'billing', 'onboarding', 'support', 'support-access']);
 
 export function useOrgId(): string {
   const { current } = useOrganisation();

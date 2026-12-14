@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router';
-import { ChevronsLeft, ChevronsRight, LogOut, Settings, UserRound, X } from 'lucide-react';
+import { ChevronsLeft, ChevronsRight, Lock, LogOut, Settings, UserRound, X } from 'lucide-react';
 import { NAVIGATION } from '@/constants/navigation';
 import { ROUTES } from '@/constants/routes';
 import { ROLE_LABEL } from '@/constants/labels';
@@ -12,6 +12,8 @@ import { Avatar } from '@/components/ui/Avatar';
 import { DropdownMenu } from '@/components/ui/DropdownMenu';
 import { OrganisationSwitcher } from '@/components/navigation/OrganisationSwitcher';
 import { cn } from '@/utils/cn';
+import { useOrganisation } from '@/app/contexts/OrganisationContext';
+import { usePlanModules } from '@/app/ModuleGate';
 
 interface SidebarProps {
   /** Rendered inside the mobile drawer: always expanded, shows a close button. */
@@ -38,9 +40,13 @@ export function Sidebar({ variant = 'desktop' }: SidebarProps) {
   }, [pathname, collapsed]);
   const fullName = user ? `${user.firstName} ${user.lastName}` : '';
 
-  const groups = NAVIGATION.map((g) => ({ ...g, items: g.items.filter((i) => !i.platformOnly || isPlatformAdmin) })).filter(
-    (g) => g.items.length > 0,
-  );
+  const { current } = useOrganisation();
+  const modules = usePlanModules();
+  // Platform staff without a customer grant see only the platform pages and help.
+  const visible = (i: (typeof NAVIGATION)[number]['items'][number]) =>
+    i.platformOnly ? isPlatformAdmin : current ? true : i.id === 'help';
+  const groups = NAVIGATION.map((g) => ({ ...g, items: g.items.filter(visible) })).filter((g) => g.items.length > 0);
+  const locked = (i: (typeof NAVIGATION)[number]['items'][number]) => !!(i.module && modules && !modules.includes(i.module));
 
   return (
     <aside
@@ -148,6 +154,9 @@ export function Sidebar({ variant = 'desktop' }: SidebarProps) {
                           {!collapsed && (
                             <span className="flex min-w-0 items-center gap-2 pr-3">
                               <span className="truncate">{item.label}</span>
+                              {locked(item) && (
+                                <Lock className="ml-auto h-3.5 w-3.5 shrink-0 text-white/60" aria-label="Not in your plan" />
+                              )}
                               {badge ? (
                                 <span
                                   className="ml-auto rounded-full bg-danger px-1.5 text-[0.625rem] font-semibold leading-[18px] text-white"

@@ -460,3 +460,32 @@ function labelOf(category: ComplianceCategory): string {
     documentation: 'documentation',
   }[category];
 }
+
+/**
+ * An empty organisation, as created by registration: settings and members
+ * only, no fleet data. Nothing is invented for a newly registered customer.
+ */
+export function createEmptyDataset(settings: OrganisationSettings, members: MockDataset['members']): MockDataset {
+  return {
+    vehicles: [],
+    drivers: [],
+    records: [],
+    documents: [],
+    audit: [],
+    settings,
+    members,
+    insurers: [],
+    brokers: [],
+    claims: [],
+    tollAccounts: [],
+    transactions: [],
+    inspections: [],
+    alerts: [],
+    notificationLog: [],
+    alertsReconciledAt: null,
+    integrations: null,
+    workflowTemplates: DEFAULT_WORKFLOW_TEMPLATES.map((t) => ({ ...t, steps: t.steps.map((x) => ({ ...x })) })),
+    workflows: [],
+    exchangeRates: [],
+  };
+}

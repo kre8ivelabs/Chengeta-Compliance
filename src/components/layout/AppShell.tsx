@@ -10,6 +10,7 @@ import { NotificationPanel } from '@/components/navigation/NotificationPanel';
 import { HelpDialog } from '@/components/navigation/HelpDialog';
 import { PageSkeleton } from '@/components/feedback/PageSkeleton';
 import { cn } from '@/utils/cn';
+import { ModuleGate } from '@/app/ModuleGate';
 
 export function AppShell() {
   return (
@@ -59,7 +60,9 @@ function ShellLayout() {
         <TopBar />
         <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 px-4 pb-10 pt-5 focus:outline-none sm:px-6 xl:px-8">
           <Suspense fallback={<PageSkeleton />}>
-            <Outlet />
+            <ModuleGate>
+              <Outlet />
+            </ModuleGate>
           </Suspense>
         </main>
       </div>

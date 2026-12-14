@@ -7,6 +7,8 @@ import { daysUntil, driverRequirementLevels, evaluate, recordStatus, vehicleRequ
 import { generateDataset, type MockDataset } from './data/generate';
 import { readMockSession } from './auth.mock';
 import { ApiError } from '@/services/api/errors';
+import { getActiveOrganisation } from '@/services/api/client';
+import { assertWritable } from './platformStore';
 import { roleHas, type Permission } from '@/domain/permissions';
 import type { OrganisationRole } from '@/types/auth';
 
@@ -17,13 +19,54 @@ import type { OrganisationRole } from '@/types/auth';
  */
 const store = new Map<string, MockDataset>();
 
+/**
+ * Organisations registered through onboarding have no generated data, so
+ * their datasets are kept in this browser's storage between page loads.
+ * The two built-in demonstration organisations are regenerated instead.
+ */
+export const REGISTERED_ORG_PREFIX = 'org-reg-';
+const DATASETS_KEY = 'chengeta.demo.datasets';
+
+function readPersisted(): Record<string, MockDataset> {
+  try {
+    return JSON.parse(window.localStorage.getItem(DATASETS_KEY) ?? '{}') as Record<string, MockDataset>;
+  } catch {
+    return {};
+  }
+}
+
+export function persistRegisteredDatasets(): void {
+  const out: Record<string, MockDataset> = {};
+  for (const [id, ds] of store) if (id.startsWith(REGISTERED_ORG_PREFIX)) out[id] = ds;
+  if (Object.keys(out).length) window.localStorage.setItem(DATASETS_KEY, JSON.stringify({ ...readPersisted(), ...out }));
+}
+
+if (typeof window !== 'undefined') window.addEventListener('pagehide', persistRegisteredDatasets);
+
 export function getDataset(organisationId: string): MockDataset {
   let ds = store.get(organisationId);
   if (!ds) {
-    ds = generateDataset(organisationId, new Date());
+    if (organisationId.startsWith(REGISTERED_ORG_PREFIX)) {
+      const saved = readPersisted()[organisationId];
+      if (!saved) throw new ApiError(404, { code: 'not_found', message: 'Organisation was not found.' });
+      ds = saved;
+    } else {
+      ds = generateDataset(organisationId, new Date());
+    }
     store.set(organisationId, ds);
   }
   return ds;
+}
+
+/** Adds a newly registered organisation's dataset. */
+export function addDataset(organisationId: string, ds: MockDataset): void {
+  store.set(organisationId, ds);
+  persistRegisteredDatasets();
+}
+
+/** Whether the demonstration store knows this organisation. */
+export function hasDataset(organisationId: string): boolean {
+  return store.has(organisationId) || (organisationId.startsWith(REGISTERED_ORG_PREFIX) && organisationId in readPersisted());
 }
 
 export function newId(prefix: string): string {
@@ -166,6 +209,11 @@ export function auditTarget(ds: MockDataset, e: AuditEvent): string {
     const d = ds.drivers.find((x) => x.id === e.driverId);
     if (d) return `${d.firstName} ${d.lastName} (${d.employeeNumber})`;
   }
+  if (e.entity === 'user') {
+    const m = ds.members.find((x) => x.id === e.entityId);
+    if (m) return m.name;
+  }
+  if (e.entity === 'settings' || e.entity === 'organisation') return ds.settings.business.tradingName || ds.settings.business.legalName;
   return '';
 }
 
@@ -180,7 +228,13 @@ export function requirePermission(permission: Permission): void {
   if (!roleHas(currentRole(), permission)) {
     throw new ApiError(403, { code: 'forbidden', message: 'Your role does not allow this action.' });
   }
+  // An ended trial, a cancelled subscription or a suspended account makes records read-only.
+  // Billing, support, user management, exports and the audit trail stay available.
+  const org = getActiveOrganisation();
+  if (org && !STILL_ALLOWED_WHEN_READ_ONLY.includes(permission)) assertWritable(org);
 }
+
+const STILL_ALLOWED_WHEN_READ_ONLY: Permission[] = ['audit:read', 'reports:export', 'billing:manage', 'support:write', 'users:manage'];
 
 // ---------- verification (records and their documents move together) ----------
 

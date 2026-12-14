@@ -21,6 +21,7 @@ import { auditTarget, currentActor, currentRole, evaluateDriver, evaluateVehicle
 import { MOCK_ORGANISATIONS } from './data/organisations';
 import { currentSubjects, driverLabelOf, filterDrivers, filterVehicles, spendEntries } from './analytics.mock';
 import type { MockDataset } from './data/generate';
+import { assertModule } from './platformStore';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const day = (iso: string) => iso.slice(0, 10);
@@ -290,6 +291,7 @@ function validate(id: ReportId, params: ReportParams) {
 
 export const mockReportService = {
   async run(orgId: string, id: ReportId, params: ReportParams): Promise<ReportResult> {
+    assertModule(orgId, 'reports');
     const { def, p } = validate(id, params);
     const ds = getDataset(orgId);
     const now = new Date();

@@ -8,6 +8,7 @@ import type { Integration, IntegrationConfigInput, IntegrationStatus } from '@/t
 import { ApiError } from '@/services/api/errors';
 import { mockDelay } from './delay';
 import { currentActor, getDataset, newId, recordAudit, requirePermission } from './db';
+import { assertModule } from './platformStore';
 
 type Template = Omit<Integration, 'id' | 'organisationId' | 'status' | 'config' | 'secretConfigured' | 'lastSyncAt' | 'lastError' | 'syncHistory' | 'updatedAt' | 'updatedBy'> & {
   initialStatus: IntegrationStatus;
@@ -118,7 +119,7 @@ const TEMPLATES: Template[] = [
   },
 ];
 
-function integrationsOf(orgId: string): Integration[] {
+export function integrationsOf(orgId: string): Integration[] {
   const ds = getDataset(orgId);
   let list = ds.integrations;
   if (!list) {
@@ -159,6 +160,7 @@ export const mockIntegrationService = {
     return mockDelay(integrationsOf(orgId).map(clone), 200);
   },
   async configure(orgId: string, id: string, input: IntegrationConfigInput): Promise<Integration> {
+    assertModule(orgId, 'integrations');
     requirePermission('integrations:manage');
     const i = find(orgId, id);
     for (const [k, v] of Object.entries(input.config)) {
@@ -176,6 +178,7 @@ export const mockIntegrationService = {
     return mockDelay(clone(i), 300);
   },
   async sync(orgId: string, id: string): Promise<Integration> {
+    assertModule(orgId, 'integrations');
     requirePermission('integrations:manage');
     const i = find(orgId, id);
     const at = new Date().toISOString();
@@ -195,6 +198,7 @@ export const mockIntegrationService = {
     return mockDelay(clone(i), 400);
   },
   async setEnabled(orgId: string, id: string, enabled: boolean): Promise<Integration> {
+    assertModule(orgId, 'integrations');
     requirePermission('integrations:manage');
     const i = find(orgId, id);
     const at = new Date().toISOString();

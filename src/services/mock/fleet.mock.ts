@@ -21,6 +21,8 @@ import {
   toEvaluationView,
 } from './db';
 import { VEHICLE_ISSUER } from './data/generate';
+import { assertCapacity, hasActiveGrant, isPlatformSession } from './platformStore';
+import { readMockSession } from './auth.mock';
 
 const notFound = (what: string) => new ApiError(404, { code: 'not_found', message: `${what} was not found.` });
 const now = () => new Date().toISOString();
@@ -65,6 +67,7 @@ export const mockVehicleService = {
   },
   async create(orgId: string, input: VehicleInput) {
     requirePermission('vehicles:write');
+    assertCapacity(orgId, { vehicles: 1 });
     await mockDelay(null, 450);
     assertUniqueVehicle(orgId, input);
     const ds = getDataset(orgId);
@@ -464,6 +467,14 @@ export const mockDocumentService = {
     await mockDelay(null, 200);
     const doc = getDataset(orgId).documents.find((d) => d.id === documentId && !d.deletedAt);
     if (!doc) throw notFound('Document');
+    // CHENGETA support staff may open files only under a grant that includes documents.
+    const session = readMockSession();
+    if (session && isPlatformSession()) {
+      const grant = hasActiveGrant(orgId, session.user.email);
+      if (!grant || grant.scope !== 'metadata_and_documents') {
+        throw new ApiError(403, { code: 'support_scope', message: 'Your support access covers records only, not document files.' });
+      }
+    }
     recordAudit(orgId, { entity: 'document', entityId: doc.id, vehicleId: doc.vehicleId, driverId: doc.driverId, action: 'document_downloaded', summary: `requested ${doc.name} for` });
     throw new ApiError(501, {
       code: 'demo_unavailable',

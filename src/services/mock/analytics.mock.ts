@@ -44,6 +44,7 @@ import { mockDelay } from './delay';
 import { currentActor, currentRole, evaluateDriver, evaluateVehicle, getDataset, newId, policyOf, recordAudit, requirePermission } from './db';
 import type { MockDataset } from './data/generate';
 import { syncAlerts } from './operations.mock';
+import { assertModule } from './platformStore';
 
 const label = (c: ComplianceCategory) => COMPLIANCE_CATEGORY_LABEL[c];
 const day = (iso: string) => iso.slice(0, 10);
@@ -159,6 +160,7 @@ function riskSubject(ds: MockDataset, s: ScoredSubject): RiskSubject {
 
 export const mockIntelligenceService = {
   async overview(orgId: string, filters: IntelligenceFilters): Promise<IntelligenceOverview> {
+    assertModule(orgId, 'intelligence');
     const ds = getDataset(orgId);
     const now = new Date();
     const months = Math.min(Math.max(Math.round(filters.months) || 12, 3), 24);
@@ -275,6 +277,7 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export const mockFinanceService = {
   async overview(orgId: string, filters: FinanceFilters): Promise<FinanceOverview> {
+    assertModule(orgId, 'finance');
     if (!DATE_RE.test(filters.from) || !DATE_RE.test(filters.to) || filters.from > filters.to) {
       throw new ApiError(422, { code: 'validation_error', message: 'Choose a valid date range.' });
     }
@@ -303,6 +306,7 @@ export const mockFinanceService = {
     );
   },
   async recordExchangeRate(orgId: string, input: ExchangeRateInput): Promise<RecordedExchangeRate> {
+    assertModule(orgId, 'finance');
     requirePermission('finance:write');
     if (input.from === input.to) throw new ApiError(422, { code: 'validation_error', message: 'Choose two different currencies.' });
     if (!(input.rate > 0) || input.rate > 1_000_000) throw new ApiError(422, { code: 'validation_error', message: 'Enter a positive rate.' });
@@ -373,6 +377,7 @@ export const mockWorkflowService = {
     );
   },
   async start(orgId: string, input: { templateId: string; alertId: string }): Promise<WorkflowView> {
+    assertModule(orgId, 'workflows');
     requirePermission('alerts:manage');
     const ds = syncAlerts(orgId);
     const alert = ds.alerts.find((a) => a.id === input.alertId);

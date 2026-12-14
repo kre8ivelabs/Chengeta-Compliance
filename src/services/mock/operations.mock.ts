@@ -118,9 +118,8 @@ export const mockSettingsService = {
   async update(orgId: string, patch: Partial<Omit<OrganisationSettings, 'updatedAt' | 'updatedBy'>>, summary: string): Promise<OrganisationSettings> {
     requirePermission('settings:manage');
     const ds = getDataset(orgId);
-    const changed = Object.keys(patch);
     ds.settings = { ...ds.settings, ...structuredClone(patch), updatedAt: nowIso(), updatedBy: currentActor().name };
-    recordAudit(orgId, { entity: 'settings', entityId: orgId, vehicleId: null, driverId: null, action: 'settings_changed', summary: `${summary}.`, changes: changed.map((f) => ({ field: f, from: '', to: 'updated' })) });
+    recordAudit(orgId, { entity: 'settings', entityId: orgId, vehicleId: null, driverId: null, action: 'settings_changed', summary: `${summary}.` });
     return mockDelay(structuredClone(ds.settings), 250);
   },
   async savePermitCategory(orgId: string, category: Omit<PermitCategory, 'id'> & { id?: string }): Promise<PermitCategory[]> {

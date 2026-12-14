@@ -27,6 +27,11 @@ export function setActiveOrganisation(id: string | null): void {
   activeOrganisationId = id;
 }
 
+/** The organisation the UI is working in (used by demonstration services). */
+export function getActiveOrganisation(): string | null {
+  return activeOrganisationId;
+}
+
 function buildUrl(path: string, query?: Query): string {
   const base = env.apiBaseUrl.replace(/\/$/, '');
   const url = new URL(`${base}${path}`, window.location.origin);

@@ -1,0 +1,916 @@
+import type {
+  AccountStatus,
+  BillingOverview,
+  FleetImportResult,
+  ImportKind,
+  Invitation,
+  Invoice,
+  KnowledgeArticle,
+  NewTicketInput,
+  OnboardingState,
+  PlanCode,
+  PlanConfigInput,
+  PlatformAuditEntry,
+  PlatformOverview,
+  RegistrationInput,
+  SupportAccessRequest,
+  SupportAccessScope,
+  SupportGrant,
+  SupportTicket,
+  TicketAttachment,
+  TicketStatus,
+} from '@/types/commercial';
+import type { OrganisationRole } from '@/types/auth';
+import type { Organisation } from '@/types/organisation';
+import type { OrganisationMember } from '@/types/users';
+import type { AuditEvent, ComplianceRecord } from '@/types/records';
+import type { ModuleKey } from '@/types/commercial';
+import { ApiError } from '@/services/api/errors';
+import { ROLE_LABEL } from '@/constants/labels';
+import { addPeriod, ALL_MODULES, downgradeBlockers, planRank } from '@/domain/entitlements';
+import { createDefaultSettings } from '@/domain/settings';
+import { parseDriverImport, parseVehicleImport } from '@/domain/fleetImport';
+import { mockDelay } from './delay';
+import { addDataset, auditTarget, currentRole, getDataset, newId, recordAudit, requirePermission, REGISTERED_ORG_PREFIX } from './db';
+import { createEmptyDataset } from './data/generate';
+import { KNOWLEDGE_BASE } from './data/support';
+import { readMockSession } from './auth.mock';
+import { integrationsOf } from './integrations.mock';
+import {
+  actorName,
+  assertCapacity,
+  hasActiveGrant,
+  isPlatformSession,
+  logPlatform,
+  organisationOf,
+  planByCode,
+  planOf,
+  platform,
+  requirePlatformAdmin,
+  savePlatform,
+  subscriptionOf,
+  usageOf,
+} from './platformStore';
+
+const invalid = (message: string, details?: Record<string, string[]>) => new ApiError(422, { code: 'validation_error', message, details });
+const notFound = (what: string) => new ApiError(404, { code: 'not_found', message: `${what} was not found.` });
+const conflict = (message: string) => new ApiError(409, { code: 'conflict', message });
+const nowIso = () => new Date().toISOString();
+const todayIso = () => nowIso().slice(0, 10);
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const clone = <T>(v: T): T => structuredClone(v);
+
+function audit(orgId: string, e: Pick<AuditEvent, 'entity' | 'entityId' | 'action' | 'summary'> & Partial<Pick<AuditEvent, 'changes'>>): void {
+  recordAudit(orgId, { vehicleId: null, driverId: null, ...e });
+}
+
+function requireOrgAdmin(): void {
+  if (currentRole() !== 'organisation_admin' || isPlatformSession()) {
+    throw new ApiError(403, { code: 'forbidden', message: 'Only an organisation administrator can do this.' });
+  }
+}
+
+/** The signed-in user may act on this organisation (member, or platform staff with a grant). */
+function assertMember(orgId: string): void {
+  const s = readMockSession();
+  if (!s) throw new ApiError(401, { code: 'unauthorised', message: 'Sign in to continue.' });
+  if (s.user.platformRole === 'platform_admin') {
+    if (!hasActiveGrant(orgId, s.user.email)) throw new ApiError(403, { code: 'forbidden', message: 'You do not have access to this organisation.' });
+    return;
+  }
+  if (!s.user.organisationIds.includes(orgId)) throw new ApiError(403, { code: 'forbidden', message: 'You do not have access to this organisation.' });
+}
+
+// =====================================================================
+// Organisations the user can open
+// =====================================================================
+
+const supportUseLogged = new Set<string>();
+
+export const mockOrganisationService = {
+  async listMine(): Promise<Organisation[]> {
+    const s = readMockSession();
+    if (!s) return [];
+    const p = platform();
+    const planName = (id: string) => (p.subscriptions[id] ? planByCode(p.subscriptions[id]!.planCode).name : 'No plan');
+    let ids: string[];
+    if (s.user.platformRole === 'platform_admin') {
+      // Platform staff see a customer organisation only while that customer's grant is active.
+      ids = p.organisations.filter((o) => hasActiveGrant(o.id, s.user.email)).map((o) => o.id);
+      for (const id of ids) {
+        const g = hasActiveGrant(id, s.user.email)!;
+        if (!supportUseLogged.has(g.id)) {
+          supportUseLogged.add(g.id);
+          recordAudit(id, { entity: 'organisation', entityId: id, vehicleId: null, driverId: null, action: 'support_access_used', summary: `opened the organisation under support access (${g.scope === 'metadata' ? 'records only' : 'records and documents'}).` });
+          getDataset(id).audit[0]!.actorRole = 'CHENGETA Support (customer-approved access)';
+        }
+      }
+    } else {
+      ids = s.user.organisationIds;
+    }
+    return mockDelay(
+      p.organisations.filter((o) => ids.includes(o.id)).map(({ createdAt: _c, ...o }) => ({ ...o, planName: planName(o.id) })),
+      150,
+    );
+  },
+};
+
+// =====================================================================
+// Subscription and billing (organisation side)
+// =====================================================================
+
+function overview(orgId: string): BillingOverview {
+  const p = platform();
+  const sub = subscriptionOf(orgId);
+  const pay = integrationsOf(orgId).find((i) => i.key === 'payment_gateway');
+  return clone({
+    subscription: sub,
+    plan: planOf(orgId),
+    plans: p.plans.filter((x) => x.active),
+    usage: usageOf(orgId),
+    invoices: p.invoices.filter((i) => i.organisationId === orgId).sort((a, b) => b.issuedAt.localeCompare(a.issuedAt)),
+    history: p.subscriptionEvents.filter((e) => e.organisationId === orgId).sort((a, b) => b.at.localeCompare(a.at)),
+    paymentProvider: { name: pay?.provider ?? 'Payment provider', status: pay?.status ?? 'not_configured' },
+    manualPaymentInstructions: p.manualPaymentInstructions,
+  });
+}
+
+function event(orgId: string, type: import('@/types/commercial').SubscriptionEventType, summary: string) {
+  platform().subscriptionEvents.unshift({ id: newId('sev'), organisationId: orgId, at: nowIso(), actor: actorName(), type, summary });
+}
+
+function issueInvoiceFor(orgId: string): Invoice {
+  const p = platform();
+  const sub = subscriptionOf(orgId);
+  const plan = planByCode(sub.planCode);
+  if (plan.priceMinor == null || !plan.currency) throw conflict(`The ${plan.name} price has not been set. Set it under Plans before issuing invoices.`);
+  if (p.invoices.some((i) => i.organisationId === orgId && i.periodStart === sub.currentPeriodStart && i.status !== 'void')) {
+    throw conflict('An invoice already exists for the current period.');
+  }
+  p.counters.invoice += 1;
+  const issued = new Date();
+  const inv: Invoice = {
+    id: newId('inv'),
+    number: `CHG-INV-${String(p.counters.invoice).padStart(5, '0')}`,
+    organisationId: orgId,
+    planCode: plan.code,
+    planName: plan.name,
+    periodStart: sub.currentPeriodStart,
+    periodEnd: sub.currentPeriodEnd,
+    issuedAt: issued.toISOString(),
+    dueDate: new Date(issued.getTime() + 14 * 86_400_000).toISOString().slice(0, 10),
+    amountMinor: plan.priceMinor,
+    currency: plan.currency,
+    status: 'issued',
+  };
+  p.invoices.unshift(inv);
+  return inv;
+}
+
+export const mockBillingService = {
+  async overview(orgId: string): Promise<BillingOverview> {
+    assertMember(orgId);
+    return mockDelay(overview(orgId), 200);
+  },
+
+  /** Upgrades apply now; downgrades wait for the end of the period and must fit the smaller plan. */
+  async changePlan(orgId: string, planCode: PlanCode): Promise<BillingOverview> {
+    requirePermission('billing:manage');
+    const sub = subscriptionOf(orgId);
+    const from = planByCode(sub.planCode);
+    const to = planByCode(planCode);
+    if (!to?.active) throw invalid('Choose an available plan.');
+    if (to.code === from.code) throw invalid(`You are already on ${to.name}.`);
+    if (sub.status === 'suspended' || sub.status === 'cancelled') throw conflict('Plan changes need an active subscription or trial. Contact CHENGETA support.');
+    if (planRank(to.code) > planRank(from.code)) {
+      sub.planCode = to.code;
+      sub.scheduledChange = null;
+      event(orgId, 'upgraded', `Upgraded from ${from.name} to ${to.name}.`);
+      audit(orgId, { entity: 'subscription', entityId: orgId, action: 'subscription_changed', summary: `upgraded the subscription from ${from.name} to ${to.name}.` });
+    } else {
+      const blockers = downgradeBlockers(to, usageOf(orgId));
+      if (blockers.length) throw invalid(`You cannot move to ${to.name} yet.`, { planCode: blockers });
+      const effectiveAt = sub.status === 'trialing' && sub.trialEndsAt ? sub.trialEndsAt : sub.currentPeriodEnd;
+      sub.scheduledChange = { planCode: to.code, effectiveAt, requestedBy: actorName() };
+      event(orgId, 'downgrade_scheduled', `Move from ${from.name} to ${to.name} scheduled for the end of the period.`);
+      audit(orgId, { entity: 'subscription', entityId: orgId, action: 'subscription_changed', summary: `scheduled a move from ${from.name} to ${to.name} at the end of the period.` });
+    }
+    savePlatform();
+    return mockDelay(overview(orgId), 350);
+  },
+
+  async cancelScheduledChange(orgId: string): Promise<BillingOverview> {
+    requirePermission('billing:manage');
+    const sub = subscriptionOf(orgId);
+    if (!sub.scheduledChange) throw conflict('No plan change is scheduled.');
+    const to = planByCode(sub.scheduledChange.planCode);
+    sub.scheduledChange = null;
+    event(orgId, 'downgrade_cancelled', `Cancelled the scheduled move to ${to.name}.`);
+    audit(orgId, { entity: 'subscription', entityId: orgId, action: 'subscription_changed', summary: `cancelled the scheduled move to ${to.name}.` });
+    savePlatform();
+    return mockDelay(overview(orgId), 250);
+  },
+
+  /** Turns a trial into a paid subscription. Needs a configured price; issues the first invoice. */
+  async activate(orgId: string): Promise<BillingOverview> {
+    requirePermission('billing:manage');
+    const sub = subscriptionOf(orgId);
+    const plan = planByCode(sub.planCode);
+    if (sub.status !== 'trialing') throw conflict('Only a trial can be activated.');
+    if (plan.priceMinor == null || !plan.currency) {
+      throw conflict(`CHENGETA has not confirmed the ${plan.name} price yet, so the subscription cannot be activated. Raise a billing ticket under Help & Support.`);
+    }
+    const start = nowIso();
+    Object.assign(sub, { status: 'active', trialEndsAt: null, currentPeriodStart: start, currentPeriodEnd: addPeriod(start, plan.billingPeriod), billingPeriod: plan.billingPeriod });
+    const inv = issueInvoiceFor(orgId);
+    event(orgId, 'activated', `${plan.name} subscription activated. Invoice ${inv.number} issued.`);
+    audit(orgId, { entity: 'subscription', entityId: orgId, action: 'subscription_changed', summary: `activated the ${plan.name} subscription.` });
+    savePlatform();
+    return mockDelay(overview(orgId), 350);
+  },
+
+  async setCancelAtPeriodEnd(orgId: string, cancel: boolean): Promise<BillingOverview> {
+    requirePermission('billing:manage');
+    requireOrgAdmin();
+    const sub = subscriptionOf(orgId);
+    if (sub.status !== 'active' && sub.status !== 'past_due') throw conflict('Only an active subscription can be cancelled.');
+    if (sub.cancelAtPeriodEnd === cancel) throw conflict(cancel ? 'Cancellation is already scheduled.' : 'No cancellation is scheduled.');
+    sub.cancelAtPeriodEnd = cancel;
+    event(orgId, cancel ? 'cancellation_scheduled' : 'cancellation_withdrawn', cancel ? 'Cancellation scheduled for the end of the period.' : 'Scheduled cancellation withdrawn.');
+    audit(orgId, { entity: 'subscription', entityId: orgId, action: 'subscription_changed', summary: cancel ? 'scheduled the subscription to end at the close of the period.' : 'withdrew the scheduled cancellation.' });
+    savePlatform();
+    return mockDelay(overview(orgId), 250);
+  },
+
+  /**
+   * Records the reference of a payment made outside the platform. It does not
+   * mark the invoice paid: CHENGETA confirms receipt first.
+   */
+  async reportPayment(orgId: string, invoiceId: string, reference: string): Promise<BillingOverview> {
+    requirePermission('billing:manage');
+    const inv = platform().invoices.find((i) => i.id === invoiceId && i.organisationId === orgId);
+    if (!inv) throw notFound('Invoice');
+    const ref = reference.trim();
+    if (ref.length < 4 || ref.length > 60) throw invalid('Enter the payment reference from your bank (4–60 characters).', { reference: ['Enter the payment reference from your bank.'] });
+    if (inv.status !== 'issued' && inv.status !== 'overdue') throw conflict('This invoice is not awaiting payment.');
+    Object.assign(inv, { status: 'payment_reported', paymentReference: ref, paymentReportedAt: nowIso(), paymentReportedBy: actorName() });
+    audit(orgId, { entity: 'invoice', entityId: inv.id, action: 'payment_recorded', summary: `reported payment of invoice ${inv.number} with reference ${ref}. Awaiting confirmation by CHENGETA.` });
+    savePlatform();
+    return mockDelay(overview(orgId), 300);
+  },
+};
+
+// =====================================================================
+// Registration and onboarding
+// =====================================================================
+
+function slugOk(s: string) {
+  return /^[A-Z0-9]{2,4}$/.test(s);
+}
+
+export const mockRegistrationService = {
+  /**
+   * Creates an organisation, its administrator and a trial. Demonstration
+   * only: accounts are kept in this browser, and passwords are not stored.
+   */
+  async register(input: RegistrationInput): Promise<{ organisation: Organisation }> {
+    await mockDelay(null, 700);
+    const p = platform();
+    const o = input.organisation;
+    const a = input.administrator;
+    const errors: Record<string, string[]> = {};
+    if (o.legalName.trim().length < 3) errors['organisation.legalName'] = ['Enter the registered name.'];
+    if (!slugOk(o.shortName.trim().toUpperCase())) errors['organisation.shortName'] = ['Use 2–4 letters or digits.'];
+    if (!EMAIL.test(o.email)) errors['organisation.email'] = ['Enter a valid email address.'];
+    if (!EMAIL.test(a.email)) errors['administrator.email'] = ['Enter a valid email address.'];
+    if (a.password.length < 12) errors['administrator.password'] = ['Use at least 12 characters.'];
+    if (!a.firstName.trim() || !a.lastName.trim()) errors['administrator.firstName'] = ['Enter the administrator’s name.'];
+    const email = a.email.trim().toLowerCase();
+    if (p.registeredUsers.some((u) => u.email === email)) errors['administrator.email'] = ['An account with this email already exists. Sign in instead.'];
+    if (p.organisations.some((x) => x.name.trim().toLowerCase() === o.legalName.trim().toLowerCase())) errors['organisation.legalName'] = ['An organisation with this name is already registered.'];
+    if (Object.keys(errors).length) throw invalid('Check the highlighted fields.', errors);
+    const plan = planByCode(input.planCode);
+    if (!plan?.active) throw invalid('Choose a plan.');
+
+    const id = `${REGISTERED_ORG_PREFIX}${Date.now().toString(36)}`;
+    const at = nowIso();
+    const organisation: Organisation = {
+      id,
+      name: o.legalName.trim(),
+      shortName: o.shortName.trim().toUpperCase(),
+      industry: o.industry,
+      city: o.city.trim(),
+      country: o.country.trim() || 'Zimbabwe',
+      fleetSize: o.fleetSize,
+      planName: plan.name,
+    };
+    const settings = {
+      ...createDefaultSettings({
+        legalName: organisation.name,
+        tradingName: o.tradingName.trim() || organisation.name,
+        registrationNumber: o.registrationNumber.trim(),
+        taxNumber: o.taxNumber.trim(),
+        industry: o.industry,
+        address: o.address.trim(),
+        city: organisation.city,
+        country: organisation.country,
+        phone: o.phone.trim(),
+        email: o.email.trim(),
+      }),
+      departments: [...new Set(o.departments.map((d) => d.trim()).filter(Boolean))],
+      branches: [...new Set(o.branches.map((d) => d.trim()).filter(Boolean))],
+      updatedBy: `${a.firstName} ${a.lastName}`,
+      onboarding: { completedSteps: [1, 2, 3, 4, 5, 6], skippedSteps: [], completedAt: null } satisfies OnboardingState,
+    };
+    const admin: OrganisationMember = { id: newId('usr'), organisationId: id, name: `${a.firstName.trim()} ${a.lastName.trim()}`, email, role: 'organisation_admin', status: 'active', invitedAt: at, lastActiveAt: at };
+    const ds = createEmptyDataset(settings, [admin]);
+    ds.audit.unshift({ id: newId('aud'), organisationId: id, entity: 'organisation', entityId: id, vehicleId: null, driverId: null, action: 'created', summary: `registered ${organisation.name} and started a ${plan.name} trial.`, actor: admin.name, actorRole: ROLE_LABEL.organisation_admin, at });
+    addDataset(id, ds);
+
+    p.organisations.push({ ...organisation, createdAt: at });
+    p.accountStatus[id] = 'active';
+    const trialEnds = new Date(Date.now() + plan.trialDays * 86_400_000).toISOString();
+    p.subscriptions[id] = { organisationId: id, planCode: plan.code, status: 'trialing', billingPeriod: plan.billingPeriod, trialEndsAt: trialEnds, currentPeriodStart: at, currentPeriodEnd: trialEnds, scheduledChange: null, cancelAtPeriodEnd: false };
+    p.subscriptionEvents.unshift({ id: newId('sev'), organisationId: id, at, actor: admin.name, type: 'trial_started', summary: `${plan.name} trial started (${plan.trialDays} days).` });
+    p.registeredUsers.push({ email, organisationId: id, role: 'organisation_admin', firstName: a.firstName.trim(), lastName: a.lastName.trim(), jobTitle: a.jobTitle.trim() || 'Organisation Administrator' });
+    p.platformAudit.unshift({ id: newId('pla'), at, actor: admin.name, action: 'organisation_registered', organisationId: id, summary: `Registered ${organisation.name} on a ${plan.name} trial.` });
+    savePlatform();
+    return { organisation };
+  },
+};
+
+export interface OnboardingView {
+  state: OnboardingState;
+  facts: { invitedUsers: number; vehicles: number; drivers: number; recordsCaptured: number; planChosen: boolean; complianceConfigured: boolean };
+}
+
+function onboardingView(orgId: string): OnboardingView {
+  const ds = getDataset(orgId);
+  const state = ds.settings.onboarding ?? { completedSteps: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], skippedSteps: [], completedAt: ds.settings.updatedAt };
+  return clone({
+    state,
+    facts: {
+      invitedUsers: ds.members.filter((m) => m.role !== 'organisation_admin' || m.status === 'invited').length,
+      vehicles: ds.vehicles.length,
+      drivers: ds.drivers.length,
+      recordsCaptured: ds.records.length,
+      planChosen: !!platform().subscriptions[orgId],
+      complianceConfigured: state.completedSteps.includes(10),
+    },
+  });
+}
+
+export const mockOnboardingService = {
+  async get(orgId: string): Promise<OnboardingView> {
+    assertMember(orgId);
+    return mockDelay(onboardingView(orgId), 150);
+  },
+  async mark(orgId: string, step: number, outcome: 'done' | 'skipped'): Promise<OnboardingView> {
+    requirePermission('settings:manage');
+    if (!Number.isInteger(step) || step < 7 || step > 11) throw invalid('Unknown step.');
+    const ds = getDataset(orgId);
+    const st = ds.settings.onboarding ?? { completedSteps: [], skippedSteps: [], completedAt: null };
+    st.completedSteps = [...new Set([...st.completedSteps.filter((s) => s !== step), ...(outcome === 'done' ? [step] : [])])].sort((a, b) => a - b);
+    st.skippedSteps = [...new Set([...st.skippedSteps.filter((s) => s !== step), ...(outcome === 'skipped' ? [step] : [])])].sort((a, b) => a - b);
+    if (step === 11 && outcome === 'done') {
+      st.completedAt = nowIso();
+      audit(orgId, { entity: 'organisation', entityId: orgId, action: 'settings_changed', summary: 'completed onboarding.' });
+    }
+    ds.settings.onboarding = st;
+    return mockDelay(onboardingView(orgId), 200);
+  },
+
+  /** Validates (dryRun) or imports vehicles or drivers from CSV. Only valid rows are created. */
+  async importFleet(orgId: string, kind: ImportKind, csv: string, dryRun: boolean): Promise<FleetImportResult> {
+    requirePermission(kind === 'vehicles' ? 'vehicles:write' : 'drivers:write');
+    const ds = getDataset(orgId);
+    let parsed;
+    try {
+      parsed =
+        kind === 'vehicles'
+          ? parseVehicleImport(csv, ds.vehicles, { enabledTypes: ds.settings.enabledVehicleTypes, currentYear: new Date().getFullYear() })
+          : parseDriverImport(csv, ds.drivers, todayIso());
+    } catch (e) {
+      throw invalid((e as Error).message);
+    }
+    if (kind === 'vehicles' && parsed.accepted.length) assertCapacity(orgId, { vehicles: parsed.accepted.length });
+    let created = 0;
+    if (!dryRun && parsed.accepted.length) {
+      const at = nowIso();
+      const officer = actorName();
+      if (kind === 'vehicles') {
+        for (const input of parsed.accepted as import('@/types/fleet').VehicleInput[]) {
+          ds.vehicles.push({ ...input, id: newId('veh'), organisationId: orgId, createdAt: at, updatedAt: at });
+          if (input.department && !ds.settings.departments.includes(input.department)) ds.settings.departments.push(input.department);
+          created++;
+        }
+      } else {
+        for (const input of parsed.accepted as import('@/types/fleet').NewDriverInput[]) {
+          const { licenceExpiry, defensiveDrivingExpiry, medicalCertificateExpiry, ...fields } = input;
+          const d = { ...fields, id: newId('drv'), organisationId: orgId, createdAt: at, updatedAt: at };
+          ds.drivers.push(d);
+          const add = (category: ComplianceRecord['category'], expiryDate: string, issuer: string, reference: string) =>
+            ds.records.push({ id: newId('rec'), organisationId: orgId, vehicleId: null, driverId: d.id, category, reference, issuer, issueDate: todayIso(), expiryDate, verification: 'pending', officer, details: {}, current: true, createdAt: at, updatedAt: at });
+          add('driver_licence', licenceExpiry, 'Central Vehicle Registry (CVR)', d.licenceNumber);
+          if (defensiveDrivingExpiry) add('defensive_driving', defensiveDrivingExpiry, 'Traffic Safety Council of Zimbabwe', 'To be captured');
+          if (medicalCertificateExpiry) add('medical_certificate', medicalCertificateExpiry, 'Registered medical practitioner', 'To be captured');
+          created++;
+        }
+      }
+      const skipped = parsed.rows.length - created;
+      recordAudit(orgId, { entity: kind === 'vehicles' ? 'vehicle' : 'driver', entityId: newId('imp'), vehicleId: null, driverId: null, action: 'imported', summary: `imported ${created} ${kind === 'vehicles' ? 'vehicle' : 'driver'}${created === 1 ? '' : 's'} from CSV (${skipped} skipped).` });
+    }
+    return mockDelay({ kind, dryRun, rows: parsed.rows, created, counts: parsed.counts }, 400);
+  },
+};
+
+// =====================================================================
+// Users and roles, audit log
+// =====================================================================
+
+function activeAdmins(orgId: string) {
+  return getDataset(orgId).members.filter((m) => m.role === 'organisation_admin' && m.status === 'active');
+}
+
+function currentEmail(): string | null {
+  return readMockSession()?.user.email ?? null;
+}
+
+export const mockUserAdminService = {
+  /**
+   * Records invitations. No email provider is connected in demonstration
+   * mode, so nothing is sent; the result says so and gives the invitation link.
+   */
+  async invite(orgId: string, invitations: Invitation[]): Promise<{ invited: OrganisationMember[]; links: { email: string; url: string }[]; emailSent: false }> {
+    requirePermission('users:manage');
+    const ds = getDataset(orgId);
+    if (!invitations.length) throw invalid('Add at least one person to invite.');
+    const errors: Record<string, string[]> = {};
+    const seen = new Set<string>();
+    invitations.forEach((inv, i) => {
+      const email = inv.email.trim().toLowerCase();
+      if (!EMAIL.test(email)) errors[`${i}.email`] = ['Enter a valid email address.'];
+      else if (seen.has(email)) errors[`${i}.email`] = ['Listed twice.'];
+      else if (ds.members.some((m) => m.email.toLowerCase() === email && m.status !== 'deactivated')) errors[`${i}.email`] = ['Already a member or invited.'];
+      if (!inv.name.trim()) errors[`${i}.name`] = ['Enter a name.'];
+      if (!(inv.role in ROLE_LABEL)) errors[`${i}.role`] = ['Choose a role.'];
+      seen.add(email);
+    });
+    if (Object.keys(errors).length) throw invalid('Check the highlighted invitations.', errors);
+    assertCapacity(orgId, { users: invitations.length });
+    const at = nowIso();
+    const invited = invitations.map<OrganisationMember>((inv) => ({ id: newId('usr'), organisationId: orgId, name: inv.name.trim(), email: inv.email.trim().toLowerCase(), role: inv.role, status: 'invited', department: inv.department || undefined, invitedAt: at, lastActiveAt: null }));
+    ds.members.push(...invited);
+    for (const m of invited) audit(orgId, { entity: 'user', entityId: m.id, action: 'user_invited', summary: `invited ${m.name} (${m.email}) as ${ROLE_LABEL[m.role]}.` });
+    const links = invited.map((m) => ({ email: m.email, url: `${window.location.origin}/invitation?token=demo-${m.id}` }));
+    return mockDelay({ invited: clone(invited), links, emailSent: false }, 400);
+  },
+
+  async changeRole(orgId: string, memberId: string, role: OrganisationRole): Promise<OrganisationMember> {
+    requirePermission('users:manage');
+    const ds = getDataset(orgId);
+    const m = ds.members.find((x) => x.id === memberId);
+    if (!m) throw notFound('User');
+    if (!(role in ROLE_LABEL)) throw invalid('Choose a role.');
+    if (m.email === currentEmail()) throw conflict('You cannot change your own role. Ask another administrator.');
+    if (m.role === 'organisation_admin' && role !== 'organisation_admin' && m.status === 'active' && activeAdmins(orgId).length <= 1) {
+      throw conflict('An organisation needs at least one active administrator.');
+    }
+    if (m.role === role) return clone(m);
+    const from = m.role;
+    m.role = role;
+    audit(orgId, { entity: 'user', entityId: m.id, action: 'role_changed', summary: `changed ${m.name}’s role from ${ROLE_LABEL[from]} to ${ROLE_LABEL[role]}.`, changes: [{ field: 'Role', from: ROLE_LABEL[from], to: ROLE_LABEL[role] }] });
+    return mockDelay(clone(m), 250);
+  },
+
+  async setStatus(orgId: string, memberId: string, status: 'active' | 'deactivated'): Promise<OrganisationMember> {
+    requirePermission('users:manage');
+    const ds = getDataset(orgId);
+    const m = ds.members.find((x) => x.id === memberId);
+    if (!m) throw notFound('User');
+    if (m.email === currentEmail()) throw conflict('You cannot deactivate your own account.');
+    if (status === 'deactivated') {
+      if (m.role === 'organisation_admin' && m.status === 'active' && activeAdmins(orgId).length <= 1) throw conflict('An organisation needs at least one active administrator.');
+      if (m.status === 'deactivated') return clone(m);
+      const was = m.status;
+      m.status = 'deactivated';
+      audit(orgId, { entity: 'user', entityId: m.id, action: 'user_deactivated', summary: was === 'invited' ? `withdrew the invitation for ${m.name}.` : `deactivated ${m.name}. Their sessions end at the next request.` });
+    } else {
+      if (m.status !== 'deactivated') return clone(m);
+      assertCapacity(orgId, { users: 1 });
+      m.status = m.lastActiveAt ? 'active' : 'invited';
+      audit(orgId, { entity: 'user', entityId: m.id, action: 'updated', summary: `reactivated ${m.name}.` });
+    }
+    return mockDelay(clone(m), 250);
+  },
+};
+
+export interface AuditQuery {
+  entity?: string;
+  action?: string;
+  actor?: string;
+  q?: string;
+  from?: string;
+  to?: string;
+}
+
+export const mockAuditService = {
+  /** The organisation's audit trail. Read-only: there is no way to change or delete entries. */
+  async list(orgId: string, q: AuditQuery = {}): Promise<(AuditEvent & { target: string })[]> {
+    requirePermission('audit:read');
+    const ds = getDataset(orgId);
+    const text = q.q?.trim().toLowerCase();
+    const rows = ds.audit
+      .filter((e) => (!q.entity || e.entity === q.entity) && (!q.action || e.action === q.action) && (!q.actor || e.actor === q.actor))
+      .filter((e) => (!q.from || e.at.slice(0, 10) >= q.from) && (!q.to || e.at.slice(0, 10) <= q.to))
+      .map((e) => ({ ...clone(e), target: auditTarget(ds, e) }))
+      .filter((e) => !text || `${e.actor} ${e.summary} ${e.target}`.toLowerCase().includes(text));
+    return mockDelay(rows, 200);
+  },
+};
+
+// =====================================================================
+// Support tickets and help centre (organisation side)
+// =====================================================================
+
+const TICKET_STATUS_LABEL: Record<TicketStatus, string> = { open: 'Open', in_progress: 'In progress', awaiting_customer: 'Awaiting your reply', resolved: 'Resolved', closed: 'Closed' };
+
+function validateAttachments(list: TicketAttachment[]): TicketAttachment[] {
+  if (list.length > 5) throw invalid('Attach at most 5 files.');
+  for (const a of list) if (a.sizeBytes > 10 * 1024 * 1024) throw invalid(`${a.name} is larger than 10 MB.`);
+  return list.map((a) => ({ id: newId('att'), name: a.name.slice(0, 180), sizeBytes: a.sizeBytes, mimeType: a.mimeType }));
+}
+
+function findTicket(id: string, orgId?: string): SupportTicket {
+  const t = platform().tickets.find((x) => x.id === id && (!orgId || x.organisationId === orgId));
+  if (!t) throw notFound('Ticket');
+  return t;
+}
+
+function ticketEvent(t: SupportTicket, summary: string) {
+  t.history.unshift({ id: newId('the'), at: nowIso(), actor: actorName(), summary });
+  t.updatedAt = nowIso();
+}
+
+export const mockSupportService = {
+  async articles(): Promise<KnowledgeArticle[]> {
+    return mockDelay(clone(KNOWLEDGE_BASE), 120);
+  },
+  async list(orgId: string): Promise<SupportTicket[]> {
+    assertMember(orgId);
+    return mockDelay(clone(platform().tickets.filter((t) => t.organisationId === orgId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))), 200);
+  },
+  async create(orgId: string, input: NewTicketInput): Promise<SupportTicket> {
+    requirePermission('support:write');
+    const errors: Record<string, string[]> = {};
+    if (input.subject.trim().length < 5) errors.subject = ['Describe the issue in a few words (at least 5 characters).'];
+    if (input.description.trim().length < 20) errors.description = ['Give some detail (at least 20 characters).'];
+    if (Object.keys(errors).length) throw invalid('Check the highlighted fields.', errors);
+    const p = platform();
+    p.counters.ticket += 1;
+    const at = nowIso();
+    const t: SupportTicket = {
+      id: newId('tkt'),
+      number: `SUP-${String(p.counters.ticket).padStart(4, '0')}`,
+      organisationId: orgId,
+      organisationName: organisationOf(orgId).name,
+      subject: input.subject.trim(),
+      category: input.category,
+      priority: input.priority,
+      status: 'open',
+      createdBy: actorName(),
+      createdAt: at,
+      updatedAt: at,
+      assignee: null,
+      comments: [{ id: newId('tc'), author: actorName(), side: 'customer', text: input.description.trim(), at, attachments: validateAttachments(input.attachments) }],
+      history: [{ id: newId('the'), at, actor: actorName(), summary: 'Opened the ticket.' }],
+      resolution: null,
+    };
+    p.tickets.unshift(t);
+    audit(orgId, { entity: 'ticket', entityId: t.id, action: 'created', summary: `opened support ticket ${t.number}: ${t.subject}.` });
+    savePlatform();
+    return mockDelay(clone(t), 350);
+  },
+  async comment(orgId: string, ticketId: string, text: string, attachments: TicketAttachment[]): Promise<SupportTicket> {
+    requirePermission('support:write');
+    const t = findTicket(ticketId, orgId);
+    if (t.status === 'closed') throw conflict('This ticket is closed. Open a new ticket and mention this one.');
+    if (text.trim().length < 2) throw invalid('Write a reply.', { text: ['Write a reply.'] });
+    t.comments.push({ id: newId('tc'), author: actorName(), side: 'customer', text: text.trim(), at: nowIso(), attachments: validateAttachments(attachments) });
+    if (t.status === 'awaiting_customer' || t.status === 'resolved') {
+      t.status = 'open';
+      ticketEvent(t, 'Customer replied; ticket reopened.');
+    } else ticketEvent(t, 'Customer replied.');
+    savePlatform();
+    return mockDelay(clone(t), 250);
+  },
+  async close(orgId: string, ticketId: string): Promise<SupportTicket> {
+    requirePermission('support:write');
+    const t = findTicket(ticketId, orgId);
+    if (t.status === 'closed') throw conflict('This ticket is already closed.');
+    t.status = 'closed';
+    ticketEvent(t, `Closed by the customer.`);
+    savePlatform();
+    return mockDelay(clone(t), 200);
+  },
+};
+
+// =====================================================================
+// Support access (organisation side)
+// =====================================================================
+
+export const mockSupportAccessService = {
+  async list(orgId: string): Promise<{ requests: SupportAccessRequest[]; grants: SupportGrant[]; allowRequests: boolean }> {
+    requireOrgAdmin();
+    const p = platform();
+    return mockDelay(
+      clone({
+        requests: p.accessRequests.filter((r) => r.organisationId === orgId).sort((a, b) => b.at.localeCompare(a.at)),
+        grants: p.grants.filter((g) => g.organisationId === orgId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+        allowRequests: getDataset(orgId).settings.allowSupportAccessRequests,
+      }),
+      200,
+    );
+  },
+  /** Grants read-only access to the requester, for at most 72 hours. */
+  async decide(orgId: string, requestId: string, decision: 'grant' | 'decline', opts: { hours: number; scope: SupportAccessScope }): Promise<void> {
+    requireOrgAdmin();
+    const p = platform();
+    const r = p.accessRequests.find((x) => x.id === requestId && x.organisationId === orgId);
+    if (!r) throw notFound('Request');
+    if (r.status !== 'pending') throw conflict('This request has already been decided.');
+    const at = nowIso();
+    Object.assign(r, { status: decision === 'grant' ? 'granted' : 'declined', decidedBy: actorName(), decidedAt: at });
+    if (decision === 'decline') {
+      audit(orgId, { entity: 'organisation', entityId: orgId, action: 'support_access_revoked', summary: `declined a CHENGETA support access request from ${r.requestedBy}.` });
+      logPlatform('support_access_declined', orgId, `${organisationOf(orgId).name} declined the access request from ${r.requestedBy}.`);
+    } else {
+      if (!Number.isInteger(opts.hours) || opts.hours < 1 || opts.hours > 72) throw invalid('Choose between 1 and 72 hours.');
+      const staff = r.requestedBy;
+      const g: SupportGrant = {
+        id: newId('grt'),
+        organisationId: orgId,
+        organisationName: organisationOf(orgId).name,
+        platformUser: staff,
+        platformUserEmail: r.requestedByEmail,
+        reason: r.reason,
+        scope: opts.scope,
+        grantedBy: actorName(),
+        createdAt: at,
+        expiresAt: new Date(Date.now() + opts.hours * 3_600_000).toISOString(),
+        revokedAt: null,
+      };
+      p.grants.unshift(g);
+      audit(orgId, { entity: 'organisation', entityId: orgId, action: 'support_access_granted', summary: `granted ${staff} of CHENGETA support read-only access to ${opts.scope === 'metadata' ? 'records but not document files' : 'records and document files'} for ${opts.hours} hour${opts.hours === 1 ? '' : 's'}.` });
+      logPlatform('support_access_granted', orgId, `${organisationOf(orgId).name} granted ${staff} ${opts.hours} h of ${opts.scope === 'metadata' ? 'records-only' : 'records and documents'} access.`);
+    }
+    savePlatform();
+    await mockDelay(null, 250);
+  },
+  async revoke(orgId: string, grantId: string): Promise<void> {
+    requireOrgAdmin();
+    const g = platform().grants.find((x) => x.id === grantId && x.organisationId === orgId);
+    if (!g) throw notFound('Grant');
+    if (g.revokedAt) throw conflict('This access has already been revoked.');
+    g.revokedAt = nowIso();
+    audit(orgId, { entity: 'organisation', entityId: orgId, action: 'support_access_revoked', summary: `revoked CHENGETA support access for ${g.platformUser}.` });
+    logPlatform('support_access_revoked', orgId, `${organisationOf(orgId).name} revoked access for ${g.platformUser}.`);
+    savePlatform();
+    await mockDelay(null, 200);
+  },
+};
+
+// =====================================================================
+// Platform administration (CHENGETA staff)
+// =====================================================================
+
+function modulesUsed(orgId: string): ModuleKey[] {
+  const ds = getDataset(orgId);
+  const used: ModuleKey[] = [];
+  if (ds.vehicles.length || ds.drivers.length) used.push('compliance_register');
+  if (ds.documents.length) used.push('documents');
+  if (ds.alerts.length) used.push('renewals');
+  if (ds.claims.length || ds.transactions.length || ds.inspections.length) used.push('compliance_operations');
+  if (ds.workflows.length) used.push('workflows');
+  if (ds.exchangeRates.length) used.push('finance');
+  if (ds.audit.some((a) => a.entity === 'report')) used.push('reports');
+  if ((ds.integrations ?? []).some((i) => i.status !== 'not_configured')) used.push('integrations');
+  return used;
+}
+
+function platformOverview(): PlatformOverview {
+  const p = platform();
+  const now = new Date();
+  const organisations = p.organisations.map((o) => {
+    const ds = getDataset(o.id);
+    const sub = p.subscriptions[o.id]!;
+    const plan = planByCode(sub.planCode);
+    const ints = integrationsOf(o.id);
+    return {
+      id: o.id,
+      name: o.name,
+      shortName: o.shortName,
+      industry: o.industry,
+      city: o.city,
+      createdAt: o.createdAt,
+      accountStatus: p.accountStatus[o.id] ?? 'active',
+      planName: plan.name,
+      subscriptionStatus: sub.status,
+      trialEndsAt: sub.trialEndsAt,
+      vehicles: ds.vehicles.length,
+      maxVehicles: plan.maxVehicles,
+      users: ds.members.filter((m) => m.status !== 'deactivated').length,
+      maxUsers: plan.maxUsers,
+      lastActivityAt: ds.audit[0]?.at ?? null,
+      modulesUsed: modulesUsed(o.id),
+      openTickets: p.tickets.filter((t) => t.organisationId === o.id && !['resolved', 'closed'].includes(t.status)).length,
+      integrationsConnected: ints.filter((i) => i.status === 'connected').length,
+      integrationsTotal: ints.length,
+      outstandingInvoices: p.invoices.filter((i) => i.organisationId === o.id && ['issued', 'overdue', 'payment_reported'].includes(i.status)).length,
+      onboardingComplete: !ds.settings.onboarding || !!ds.settings.onboarding.completedAt,
+    };
+  });
+  const allInts = p.organisations.flatMap((o) => integrationsOf(o.id));
+  const keys = [...new Set(allInts.map((i) => i.key))];
+  const thirty = now.getTime() - 30 * 86_400_000;
+  return clone({
+    organisations,
+    plans: p.plans,
+    health: [
+      { id: 'web', name: 'Web application', status: 'ok', detail: 'This page loaded and is responding.' },
+      { id: 'api', name: 'API and database', status: 'demonstration', detail: 'Demonstration mode runs without the API. With the API deployed, /health/ready reports the database check here.' },
+      { id: 'storage', name: 'Document storage', status: 'demonstration', detail: 'Files are not stored in demonstration mode.' },
+      { id: 'email', name: 'Email delivery', status: 'not_configured', detail: 'No email provider is connected. Invitations and password resets are not sent.' },
+      { id: 'scanner', name: 'Malware scanning', status: 'not_configured', detail: 'No scanner is connected. Uploads show “scan not configured”.' },
+      { id: 'payments', name: 'Payment provider', status: 'not_configured', detail: 'No payment provider is connected. Invoices are paid by bank transfer and confirmed by CHENGETA finance.' },
+    ],
+    moduleAdoption: ALL_MODULES.map((m) => ({ module: m, organisations: organisations.filter((o) => o.modulesUsed.includes(m)).length })),
+    integrationStatus: keys.map((key) => {
+      const list = allInts.filter((i) => i.key === key);
+      const counts: Record<string, number> = {};
+      list.forEach((i) => (counts[i.status] = (counts[i.status] ?? 0) + 1));
+      return { key, name: list[0]!.name, counts };
+    }),
+    supportActivity: {
+      open: p.tickets.filter((t) => ['open', 'in_progress'].includes(t.status)).length,
+      awaitingCustomer: p.tickets.filter((t) => t.status === 'awaiting_customer').length,
+      resolvedLast30Days: p.tickets.filter((t) => t.status === 'resolved' && new Date(t.updatedAt).getTime() >= thirty).length,
+      urgent: p.tickets.filter((t) => t.priority === 'urgent' && !['resolved', 'closed'].includes(t.status)).length,
+    },
+    invoices: [...p.invoices].sort((a, b) => b.issuedAt.localeCompare(a.issuedAt)),
+    manualPaymentInstructions: p.manualPaymentInstructions,
+  });
+}
+
+export const mockPlatformService = {
+  async overview(): Promise<PlatformOverview> {
+    requirePlatformAdmin();
+    return mockDelay(platformOverview(), 250);
+  },
+
+  async updatePlan(code: PlanCode, input: PlanConfigInput): Promise<PlatformOverview> {
+    requirePlatformAdmin();
+    const plan = planByCode(code);
+    if (!plan) throw notFound('Plan');
+    const errors: Record<string, string[]> = {};
+    if (input.priceMinor != null && (!Number.isInteger(input.priceMinor) || input.priceMinor < 0)) errors.priceMinor = ['Enter a price of zero or more.'];
+    if (input.priceMinor != null && !input.currency) errors.currency = ['Choose the currency of the price.'];
+    for (const k of ['maxVehicles', 'maxUsers'] as const) if (input[k] != null && (!Number.isInteger(input[k]) || input[k]! < 1)) errors[k] = ['Enter a whole number of at least 1, or leave blank for no limit.'];
+    if (!Number.isInteger(input.trialDays) || input.trialDays < 0 || input.trialDays > 90) errors.trialDays = ['Enter 0–90 days.'];
+    if (!input.modules.includes('compliance_register')) errors.modules = ['Every plan includes the compliance register.'];
+    if (Object.keys(errors).length) throw invalid('Check the highlighted fields.', errors);
+    const before = { ...plan };
+    Object.assign(plan, { ...input, currency: input.priceMinor == null ? null : input.currency, modules: ALL_MODULES.filter((m) => input.modules.includes(m)), updatedAt: nowIso(), updatedBy: actorName() });
+    const priceText = (x: typeof plan) => (x.priceMinor == null ? 'not set' : `${x.currency} ${(x.priceMinor / 100).toFixed(2)}`);
+    logPlatform('plan_updated', null, `Updated ${plan.name}: price ${priceText(before)} → ${priceText(plan)}; vehicles ${before.maxVehicles ?? '∞'} → ${plan.maxVehicles ?? '∞'}; users ${before.maxUsers ?? '∞'} → ${plan.maxUsers ?? '∞'}.`);
+    savePlatform();
+    return mockDelay(platformOverview(), 300);
+  },
+
+  async setPaymentInstructions(text: string): Promise<PlatformOverview> {
+    requirePlatformAdmin();
+    const t = text.trim();
+    if (t.length > 1000) throw invalid('Keep the instructions under 1,000 characters.');
+    platform().manualPaymentInstructions = t || null;
+    logPlatform('payment_instructions_updated', null, t ? 'Updated the manual payment instructions.' : 'Cleared the manual payment instructions.');
+    savePlatform();
+    return mockDelay(platformOverview(), 200);
+  },
+
+  async issueInvoice(orgId: string): Promise<PlatformOverview> {
+    requirePlatformAdmin();
+    const sub = subscriptionOf(orgId);
+    if (sub.status === 'trialing') throw conflict('Trials are not invoiced. The customer activates the subscription first.');
+    const inv = issueInvoiceFor(orgId);
+    logPlatform('invoice_issued', orgId, `Issued ${inv.number} to ${organisationOf(orgId).name}.`);
+    savePlatform();
+    return mockDelay(platformOverview(), 300);
+  },
+
+  /** Confirms money was received (outside the platform) and issues a receipt. */
+  async confirmPayment(invoiceId: string): Promise<PlatformOverview> {
+    requirePlatformAdmin();
+    const p = platform();
+    const inv = p.invoices.find((i) => i.id === invoiceId);
+    if (!inv) throw notFound('Invoice');
+    if (inv.status === 'paid' || inv.status === 'void') throw conflict('This invoice is already settled or void.');
+    p.counters.receipt += 1;
+    Object.assign(inv, { status: 'paid', paidAt: nowIso(), confirmedBy: actorName(), receiptNumber: `CHG-RCT-${String(p.counters.receipt).padStart(5, '0')}` });
+    const sub = subscriptionOf(inv.organisationId);
+    if (sub.status === 'past_due' && !p.invoices.some((i) => i.organisationId === inv.organisationId && i.status === 'overdue')) sub.status = 'active';
+    logPlatform('payment_confirmed', inv.organisationId, `Confirmed payment of ${inv.number}${inv.paymentReference ? ` (reference ${inv.paymentReference})` : ''}; receipt ${inv.receiptNumber}.`);
+    savePlatform();
+    return mockDelay(platformOverview(), 300);
+  },
+
+  async voidInvoice(invoiceId: string, reason: string): Promise<PlatformOverview> {
+    requirePlatformAdmin();
+    const inv = platform().invoices.find((i) => i.id === invoiceId);
+    if (!inv) throw notFound('Invoice');
+    if (inv.status === 'paid' || inv.status === 'void') throw conflict('A paid or void invoice cannot be voided.');
+    if (reason.trim().length < 5) throw invalid('Give a reason.', { reason: ['Give a reason.'] });
+    Object.assign(inv, { status: 'void', voidReason: reason.trim() });
+    logPlatform('invoice_voided', inv.organisationId, `Voided ${inv.number}: ${reason.trim()}.`);
+    savePlatform();
+    return mockDelay(platformOverview(), 250);
+  },
+
+  async setAccountStatus(orgId: string, status: AccountStatus, reason: string): Promise<PlatformOverview> {
+    requirePlatformAdmin();
+    organisationOf(orgId);
+    if (reason.trim().length < 5) throw invalid('Give a reason.', { reason: ['Give a reason.'] });
+    const p = platform();
+    if ((p.accountStatus[orgId] ?? 'active') === status) throw conflict(`The account is already ${status}.`);
+    p.accountStatus[orgId] = status;
+    const sub = subscriptionOf(orgId);
+    if (status === 'suspended') sub.status = 'suspended';
+    else if (sub.status === 'suspended') sub.status = sub.trialEndsAt ? 'trialing' : 'active';
+    p.subscriptionEvents.unshift({ id: newId('sev'), organisationId: orgId, at: nowIso(), actor: actorName(), type: status === 'suspended' ? 'suspended' : 'reactivated', summary: `${status === 'suspended' ? 'Account suspended' : 'Account reactivated'} by CHENGETA: ${reason.trim()}.` });
+    logPlatform(status === 'suspended' ? 'account_suspended' : 'account_reactivated', orgId, `${status === 'suspended' ? 'Suspended' : 'Reactivated'} ${organisationOf(orgId).name}: ${reason.trim()}.`);
+    savePlatform();
+    return mockDelay(platformOverview(), 250);
+  },
+
+  async tickets(): Promise<SupportTicket[]> {
+    requirePlatformAdmin();
+    return mockDelay(clone([...platform().tickets].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))), 200);
+  },
+
+  async updateTicket(ticketId: string, patch: { status?: TicketStatus; assignee?: string | null; resolution?: string }): Promise<SupportTicket> {
+    requirePlatformAdmin();
+    const t = findTicket(ticketId);
+    if (patch.assignee !== undefined && patch.assignee !== t.assignee) {
+      t.assignee = patch.assignee?.trim() || null;
+      ticketEvent(t, t.assignee ? `Assigned to ${t.assignee}.` : 'Unassigned.');
+    }
+    if (patch.status && patch.status !== t.status) {
+      if (patch.status === 'resolved' && !(patch.resolution ?? t.resolution)?.trim()) throw invalid('Describe the resolution.', { resolution: ['Describe the resolution.'] });
+      if (patch.resolution) t.resolution = patch.resolution.trim();
+      t.status = patch.status;
+      ticketEvent(t, `Status changed to ${TICKET_STATUS_LABEL[patch.status]}.`);
+    }
+    savePlatform();
+    return mockDelay(clone(t), 200);
+  },
+
+  async replyToTicket(ticketId: string, text: string, awaitCustomer: boolean): Promise<SupportTicket> {
+    requirePlatformAdmin();
+    const t = findTicket(ticketId);
+    if (text.trim().length < 2) throw invalid('Write a reply.', { text: ['Write a reply.'] });
+    if (t.status === 'closed') throw conflict('This ticket is closed.');
+    t.comments.push({ id: newId('tc'), author: actorName(), side: 'support', text: text.trim(), at: nowIso(), attachments: [] });
+    if (awaitCustomer) t.status = 'awaiting_customer';
+    else if (t.status === 'open') t.status = 'in_progress';
+    ticketEvent(t, awaitCustomer ? 'Support replied and is waiting for the customer.' : 'Support replied.');
+    savePlatform();
+    return mockDelay(clone(t), 250);
+  },
+
+  /** Asks a customer for access. Nothing is granted until their administrator decides. */
+  async requestAccess(orgId: string, reason: string): Promise<SupportAccessRequest> {
+    requirePlatformAdmin();
+    const org = organisationOf(orgId);
+    if (reason.trim().length < 10) throw invalid('Explain why access is needed (at least 10 characters).', { reason: ['Explain why access is needed.'] });
+    if (!getDataset(orgId).settings.allowSupportAccessRequests) throw conflict(`${org.name} does not accept support access requests.`);
+    const s = readMockSession()!;
+    const p = platform();
+    if (p.accessRequests.some((r) => r.organisationId === orgId && r.status === 'pending' && r.requestedBy === actorName())) throw conflict('You already have a pending request for this organisation.');
+    const r: SupportAccessRequest = { id: newId('sar'), organisationId: orgId, organisationName: org.name, requestedBy: actorName(), requestedByEmail: s.user.email, reason: reason.trim(), at: nowIso(), status: 'pending' };
+    p.accessRequests.unshift(r);
+    getDataset(orgId).audit.unshift({ id: newId('aud'), organisationId: orgId, entity: 'organisation', entityId: orgId, vehicleId: null, driverId: null, action: 'support_access_requested', summary: `requested support access: ${r.reason}`, actor: r.requestedBy, actorRole: 'CHENGETA Support', at: r.at });
+    logPlatform('support_access_requested', orgId, `Requested access to ${org.name}: ${r.reason}`);
+    savePlatform();
+    return mockDelay(clone(r), 250);
+  },
+
+  async accessRequests(): Promise<{ requests: SupportAccessRequest[]; grants: SupportGrant[] }> {
+    requirePlatformAdmin();
+    const p = platform();
+    return mockDelay(clone({ requests: p.accessRequests, grants: p.grants }), 150);
+  },
+
+  async auditLog(): Promise<PlatformAuditEntry[]> {
+    requirePlatformAdmin();
+    return mockDelay(clone(platform().platformAudit), 150);
+  },
+};

@@ -10,6 +10,7 @@ import { useDocumentUploads } from '@/hooks/useDocumentUploads';
 import { DOCUMENT_CATEGORY_LABEL } from '@/constants/labels';
 import type { DocumentCategory } from '@/types/records';
 import { errorMessage } from '@/services/api/errors';
+import { useSettings } from '@/hooks/useOperationsQueries';
 
 interface UploadDocumentModalProps {
   open: boolean;
@@ -21,8 +22,12 @@ interface UploadDocumentModalProps {
 }
 
 /** Attach supporting documents to a vehicle or driver file. */
-export function UploadDocumentModal({ open, onClose, subjectLabel, vehicleId, driverId, categories }: UploadDocumentModalProps) {
+export function UploadDocumentModal({ open, onClose, subjectLabel, vehicleId, driverId, categories: offered }: UploadDocumentModalProps) {
   const { notify } = useToast();
+  const settings = useSettings();
+  // Types the organisation has switched off are not offered for new uploads. 'other' is always available.
+  const disabled = settings.data?.disabledDocumentCategories ?? [];
+  const categories = offered.filter((c) => c === 'other' || !disabled.includes(c));
   const uploads = useDocumentUploads();
   const [category, setCategory] = useState<DocumentCategory>(categories[0] ?? 'other');
   const [expiry, setExpiry] = useState('');
