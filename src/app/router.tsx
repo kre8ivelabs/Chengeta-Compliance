@@ -30,6 +30,7 @@ const RenewalsPage = lazy(() => import('@/features/operations/pages/RenewalsPage
 const InsurancePage = lazy(() => import('@/features/operations/pages/InsurancePage'));
 const TollsPage = lazy(() => import('@/features/operations/pages/TollsPage'));
 const InspectionsPage = lazy(() => import('@/features/operations/pages/InspectionsPage'));
+const IntegrationsPage = lazy(() => import('@/features/integrations/IntegrationsPage'));
 const DocumentsPage = lazy(() => import('@/features/documents/pages/DocumentsPage'));
 const NotificationsPage = lazy(() => import('@/features/notifications/NotificationsPage'));
 const ProfilePage = lazy(() => import('@/features/account/ProfilePage'));
@@ -50,6 +51,7 @@ const DELIVERED = new Set<string>([
   ROUTES.tolls,
   ROUTES.inspections,
   ROUTES.documents,
+  ROUTES.integrations,
 ]);
 
 const plannedModuleRoutes = ALL_NAV_ITEMS.filter((i) => !DELIVERED.has(i.path)).map((item) => ({
@@ -96,6 +98,7 @@ export const router = createBrowserRouter([
               { path: ROUTES.tolls, element: <TollsPage /> },
               { path: ROUTES.inspections, element: <InspectionsPage /> },
               { path: ROUTES.documents, element: <DocumentsPage /> },
+              { path: ROUTES.integrations, element: <IntegrationsPage /> },
               ...plannedModuleRoutes,
               { path: ROUTES.notifications, element: <NotificationsPage /> },
               { path: ROUTES.profile, element: <ProfilePage /> },

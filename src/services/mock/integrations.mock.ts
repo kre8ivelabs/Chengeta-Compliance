@@ -7,7 +7,7 @@ import type { NotificationChannel } from '@/domain/alerts';
 import type { Integration, IntegrationConfigInput, IntegrationStatus } from '@/types/integrations';
 import { ApiError } from '@/services/api/errors';
 import { mockDelay } from './delay';
-import { currentActor, newId, recordAudit, requirePermission } from './db';
+import { currentActor, getDataset, newId, recordAudit, requirePermission } from './db';
 
 type Template = Omit<Integration, 'id' | 'organisationId' | 'status' | 'config' | 'secretConfigured' | 'lastSyncAt' | 'lastError' | 'syncHistory' | 'updatedAt' | 'updatedBy'> & {
   initialStatus: IntegrationStatus;
@@ -118,10 +118,9 @@ const TEMPLATES: Template[] = [
   },
 ];
 
-const store = new Map<string, Integration[]>();
-
 function integrationsOf(orgId: string): Integration[] {
-  let list = store.get(orgId);
+  const ds = getDataset(orgId);
+  let list = ds.integrations;
   if (!list) {
     const at = new Date().toISOString();
     list = TEMPLATES.map(({ initialStatus, ...t }) => ({
@@ -137,7 +136,7 @@ function integrationsOf(orgId: string): Integration[] {
       updatedAt: at,
       updatedBy: 'System',
     }));
-    store.set(orgId, list);
+    ds.integrations = list;
   }
   return list;
 }
