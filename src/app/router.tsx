@@ -31,6 +31,10 @@ const InsurancePage = lazy(() => import('@/features/operations/pages/InsurancePa
 const TollsPage = lazy(() => import('@/features/operations/pages/TollsPage'));
 const InspectionsPage = lazy(() => import('@/features/operations/pages/InspectionsPage'));
 const IntegrationsPage = lazy(() => import('@/features/integrations/IntegrationsPage'));
+const IntelligencePage = lazy(() => import('@/features/intelligence/IntelligencePage'));
+const FinancePage = lazy(() => import('@/features/finance/FinancePage'));
+const WorkflowsPage = lazy(() => import('@/features/workflows/WorkflowsPage'));
+const ReportsPage = lazy(() => import('@/features/reports/ReportsPage'));
 const DocumentsPage = lazy(() => import('@/features/documents/pages/DocumentsPage'));
 const NotificationsPage = lazy(() => import('@/features/notifications/NotificationsPage'));
 const ProfilePage = lazy(() => import('@/features/account/ProfilePage'));
@@ -52,6 +56,10 @@ const DELIVERED = new Set<string>([
   ROUTES.inspections,
   ROUTES.documents,
   ROUTES.integrations,
+  ROUTES.intelligence,
+  ROUTES.finance,
+  ROUTES.workflows,
+  ROUTES.reports,
 ]);
 
 const plannedModuleRoutes = ALL_NAV_ITEMS.filter((i) => !DELIVERED.has(i.path)).map((item) => ({
@@ -99,6 +107,10 @@ export const router = createBrowserRouter([
               { path: ROUTES.inspections, element: <InspectionsPage /> },
               { path: ROUTES.documents, element: <DocumentsPage /> },
               { path: ROUTES.integrations, element: <IntegrationsPage /> },
+              { path: ROUTES.intelligence, element: <IntelligencePage /> },
+              { path: ROUTES.finance, element: <FinancePage /> },
+              { path: ROUTES.workflows, element: <WorkflowsPage /> },
+              { path: ROUTES.reports, element: <ReportsPage /> },
               ...plannedModuleRoutes,
               { path: ROUTES.notifications, element: <NotificationsPage /> },
               { path: ROUTES.profile, element: <ProfilePage /> },

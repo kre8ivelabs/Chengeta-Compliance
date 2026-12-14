@@ -1,24 +1,33 @@
-import type { ComplianceCategory, ComplianceStatus, OperationalStatus, Priority } from '@/types/compliance';
+/**
+ * Executive dashboard for demonstration mode. Every figure comes from the
+ * compliance engine and the shared dataset: statuses from evaluations, the
+ * trend from record history, and expenditure from recorded payments, per
+ * currency.
+ */
+import type { ComplianceCategory, OperationalStatus, Priority } from '@/types/compliance';
 import type {
   ActivityItem,
+  DashboardFilters,
   DashboardPeriod,
   DashboardSummary,
   DepartmentCompliance,
-  ExpenditureByCategory,
+  ExpenditureByCurrency,
   Insight,
   PriorityAction,
   RenewalItem,
   TrendPoint,
 } from '@/types/dashboard';
-import { ROUTES } from '@/constants/routes';
-import { COMPLIANCE_CATEGORY_LABEL } from '@/constants/labels';
-import { worstStatus } from '@/utils/compliance';
-import { addDays } from '@/utils/dates';
-import { formatCurrencyCompact } from '@/utils/format';
 import type { Vehicle } from '@/types/fleet';
 import type { AuditEvent, ComplianceRecordView } from '@/types/records';
-import { auditTarget, currentVehicleRecords, getDataset } from './db';
-import { createRandom } from './random';
+import { ROUTES } from '@/constants/routes';
+import { COMPLIANCE_CATEGORY_LABEL } from '@/constants/labels';
+import { emptyCounts, type Evaluation } from '@/domain/compliance';
+import { itemComplianceRate } from '@/domain/intelligence';
+import { formatMoney } from '@/domain/money';
+import { summariseSpend } from '@/domain/finance';
+import { addDays, toIsoDate } from '@/utils/dates';
+import { auditTarget, evaluateVehicle, getDataset } from './db';
+import { analyticsOptions, filterVehicles, scoreTrend, spendEntries } from './analytics.mock';
 
 const PERIOD_MONTHS: Record<DashboardPeriod, number> = { '30d': 1, '90d': 3, '6m': 6, '12m': 12 };
 const PERIOD_DAYS: Record<DashboardPeriod, number> = { '30d': 30, '90d': 90, '6m': 182, '12m': 365 };
@@ -39,64 +48,56 @@ const CATEGORY_ACTION: Record<ComplianceCategory, string> = {
 /** Opens the record's update form on the vehicle's compliance profile. */
 const recordActionPath = (vehicleId: string, recordId: string) => `${ROUTES.complianceProfiles}/${vehicleId}?record=${recordId}`;
 
-interface EnrichedItem extends ComplianceRecordView {
-  vehicle: Vehicle;
-  hasDocument: boolean;
-  daysRemaining: number;
-  status: ComplianceStatus;
-}
-
-function priorityFor(item: EnrichedItem): Priority {
-  if (item.daysRemaining < 0) {
-    return item.category === 'vehicle_licence' || item.category === 'insurance' ? 'critical' : 'high';
-  }
-  if (item.daysRemaining <= 7) return 'high';
-  if (item.daysRemaining <= 14) return 'medium';
+function priorityFor(category: ComplianceCategory, daysRemaining: number): Priority {
+  if (daysRemaining < 0) return category === 'vehicle_licence' || category === 'insurance' ? 'critical' : 'high';
+  if (daysRemaining <= 7) return 'high';
+  if (daysRemaining <= 14) return 'medium';
   return 'low';
 }
 
-const MONTH_FMT = new Intl.DateTimeFormat('en-GB', { month: 'short' });
+const MONTH_FMT = new Intl.DateTimeFormat('en-GB', { month: 'short', timeZone: 'UTC' });
+const compact = (amount: number, currency: ExpenditureByCurrency['currency']) => {
+  const n = new Intl.NumberFormat('en-GB', { notation: 'compact', maximumFractionDigits: 1 }).format(amount);
+  return currency === 'USD' ? `US$${n}` : `ZWG ${n}`;
+};
 
-export function buildMockDashboard(organisationId: string, period: DashboardPeriod, now: Date = new Date()): DashboardSummary {
+interface Scored {
+  vehicle: Vehicle;
+  evaluation: Evaluation<ComplianceRecordView>;
+}
+
+export function buildMockDashboard(organisationId: string, period: DashboardPeriod, filters: DashboardFilters = {}, now: Date = new Date()): DashboardSummary {
   const ds = getDataset(organisationId);
-  const { vehicles } = ds;
+  const vehicles = filterVehicles(ds, filters);
+  const scored: Scored[] = vehicles.map((vehicle) => ({ vehicle, evaluation: evaluateVehicle(ds, vehicle, now) }));
+  const items = scored.flatMap((s) => s.evaluation.items.filter((i) => i.scored).map((i) => ({ ...i, vehicle: s.vehicle })));
+  const records = items.flatMap((i) => i.records.map((r) => ({ ...r, vehicle: i.vehicle })));
 
-  const enriched: EnrichedItem[] = vehicles.flatMap((vehicle) =>
-    currentVehicleRecords(ds, vehicle.id).map((rec) => ({ ...rec, vehicle, hasDocument: rec.documentCount > 0 })),
-  );
+  // ---- Statuses ----
+  const counts = emptyCounts();
+  items.forEach((i) => counts[i.status]++);
+  const compliantVehicles = scored.filter((s) => s.evaluation.status === 'compliant').length;
+  const attentionVehicles = scored.filter((s) => s.evaluation.status !== 'compliant').length;
+  const distribution = (['compliant', 'expiring', 'pending', 'rejected', 'overdue', 'missing'] as const).map((status) => ({ status, count: counts[status] }));
+  const readinessRaw = itemComplianceRate(scored.map((s) => s.evaluation));
+  const rate = readinessRaw.rate;
 
-  // ---- Vehicle-level status ----
-  const vehicleStatus = new Map<string, ComplianceStatus>();
-  for (const v of vehicles) {
-    vehicleStatus.set(v.id, worstStatus(enriched.filter((e) => e.vehicle.id === v.id).map((e) => e.status)));
-  }
-  const compliantVehicles = [...vehicleStatus.values()].filter((s) => s === 'compliant').length;
-  const attentionVehicles = [...vehicleStatus.values()].filter((s) => s === 'overdue' || s === 'expiring').length;
-
-  // ---- Item distribution ----
-  const count = (s: ComplianceStatus) => enriched.filter((e) => e.status === s).length;
-  const distribution = (['compliant', 'expiring', 'overdue', 'pending'] as ComplianceStatus[]).map((status) => ({
-    status,
-    count: count(status),
-  }));
-  const compliantItems = count('compliant');
-  const rate = Math.round((compliantItems / enriched.length) * 1000) / 10;
-
-  // ---- Trend (history is synthetic, anchored to the current rate) ----
+  // ---- Trend from record history ----
   const months = Math.max(PERIOD_MONTHS[period], 6);
-  const r = createRandom(organisationId.length * 97 + months);
-  const trend: TrendPoint[] = [];
-  for (let i = months - 1; i >= 0; i--) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    const drift = i * (0.9 + r.next() * 0.5);
-    const due = Math.round(vehicles.length * (0.28 + r.next() * 0.12));
-    trend.push({
-      month: MONTH_FMT.format(d),
-      complianceRate: i === 0 ? rate : Math.round((rate - drift + (r.next() - 0.5) * 2) * 10) / 10,
-      renewalsDue: due,
-      renewalsCompleted: i === 0 ? Math.round(due * 0.62) : Math.round(due * (0.82 + r.next() * 0.16)),
-    });
-  }
+  const history = scoreTrend(ds, filters, months, now);
+  const ids = new Set(vehicles.map((v) => v.id));
+  const vehicleRecords = ds.records.filter((r) => r.vehicleId && ids.has(r.vehicleId));
+  const trend: TrendPoint[] = history.map((p) => {
+    const month = p.date.slice(0, 7);
+    const due = vehicleRecords.filter((r) => r.expiryDate.slice(0, 7) === month);
+    return {
+      month: MONTH_FMT.format(new Date(`${p.date}T12:00:00Z`)),
+      date: p.date,
+      complianceRate: p.itemRate,
+      renewalsDue: due.length,
+      renewalsCompleted: due.filter((r) => !!r.supersededById).length,
+    };
+  });
   const periodTrend = trend.slice(-Math.max(PERIOD_MONTHS[period] + 1, 2));
   const rateStart = periodTrend[0]?.complianceRate ?? rate;
   const rateChange = Math.round((rate - rateStart) * 10) / 10;
@@ -107,113 +108,113 @@ export function buildMockDashboard(organisationId: string, period: DashboardPeri
   const addedInPeriod = vehicles.filter((v) => new Date(v.createdAt) >= periodStart).length;
   const fleetChange = Math.round((addedInPeriod / Math.max(vehicles.length - addedInPeriod, 1)) * 1000) / 10;
 
-  const expiringCount = count('expiring');
-  const overdueCount = count('overdue');
-
-  // ---- Priority actions ----
-  const missingDocs = enriched.filter((e) => !e.hasDocument);
-  const urgent = enriched
-    .filter((e) => e.daysRemaining < 0 || e.daysRemaining <= 14)
-    .sort((a, b) => a.daysRemaining - b.daysRemaining);
-  const priorityActions: PriorityAction[] = urgent.map((e) => {
-    const action = CATEGORY_ACTION[e.category];
-    const overdue = e.daysRemaining < 0;
-    return {
-      id: `pa-${e.id}`,
-      vehicleId: e.vehicle.id,
-      registration: e.vehicle.registration,
-      fleetNumber: e.vehicle.fleetNumber,
-      category: e.category,
-      issue: overdue
-        ? `${COMPLIANCE_CATEGORY_LABEL[e.category]} expired`
-        : `${COMPLIANCE_CATEGORY_LABEL[e.category]} expires soon`,
-      dueDate: e.expiryDate,
-      daysRemaining: e.daysRemaining,
-      priority: priorityFor(e),
-      status: e.status,
-      actionLabel: action,
-      actionPath: recordActionPath(e.vehicle.id, e.id),
-    };
-  });
-  for (const e of missingDocs.slice(0, 4)) {
+  // ---- Priority actions: expired, missing, rejected and soon-due requirements ----
+  const missingDocs = records.filter((r) => r.documentCount === 0);
+  const priorityActions: PriorityAction[] = [];
+  for (const i of items) {
+    if (i.status === 'missing') {
+      priorityActions.push({
+        id: `pa-missing-${i.vehicle.id}-${i.category}`,
+        vehicleId: i.vehicle.id,
+        registration: i.vehicle.registration,
+        fleetNumber: i.vehicle.fleetNumber,
+        category: i.category,
+        issue: `${COMPLIANCE_CATEGORY_LABEL[i.category]} not on record`,
+        dueDate: toIsoDate(now),
+        daysRemaining: 0,
+        priority: i.category === 'vehicle_licence' || i.category === 'insurance' ? 'critical' : 'high',
+        status: 'missing',
+        actionLabel: 'Add record',
+        actionPath: `${ROUTES.complianceProfiles}/${i.vehicle.id}`,
+      });
+      continue;
+    }
+    for (const r of i.records) {
+      if (r.status === 'rejected') {
+        priorityActions.push({ id: `pa-rej-${r.id}`, vehicleId: i.vehicle.id, registration: i.vehicle.registration, fleetNumber: i.vehicle.fleetNumber, category: r.category, issue: `${COMPLIANCE_CATEGORY_LABEL[r.category]} document rejected`, dueDate: r.expiryDate, daysRemaining: r.daysRemaining, priority: 'high', status: 'rejected', actionLabel: 'Correct record', actionPath: recordActionPath(i.vehicle.id, r.id) });
+      } else if (r.daysRemaining <= 14) {
+        priorityActions.push({
+          id: `pa-${r.id}`,
+          vehicleId: i.vehicle.id,
+          registration: i.vehicle.registration,
+          fleetNumber: i.vehicle.fleetNumber,
+          category: r.category,
+          issue: r.daysRemaining < 0 ? `${COMPLIANCE_CATEGORY_LABEL[r.category]} expired` : `${COMPLIANCE_CATEGORY_LABEL[r.category]} expires soon`,
+          dueDate: r.expiryDate,
+          daysRemaining: r.daysRemaining,
+          priority: priorityFor(r.category, r.daysRemaining),
+          status: r.status,
+          actionLabel: CATEGORY_ACTION[r.category],
+          actionPath: recordActionPath(i.vehicle.id, r.id),
+        });
+      }
+    }
+  }
+  const RANK: Record<Priority, number> = { critical: 0, high: 1, medium: 2, low: 3 };
+  priorityActions.sort((a, b) => RANK[a.priority] - RANK[b.priority] || a.daysRemaining - b.daysRemaining);
+  for (const r of missingDocs.slice(0, 4)) {
     priorityActions.push({
-      id: `pa-doc-${e.id}`,
-      vehicleId: e.vehicle.id,
-      registration: e.vehicle.registration,
-      fleetNumber: e.vehicle.fleetNumber,
+      id: `pa-doc-${r.id}`,
+      vehicleId: r.vehicle.id,
+      registration: r.vehicle.registration,
+      fleetNumber: r.vehicle.fleetNumber,
       category: 'documentation',
-      issue: `Missing ${COMPLIANCE_CATEGORY_LABEL[e.category].toLowerCase()} document`,
-      dueDate: e.expiryDate,
-      daysRemaining: e.daysRemaining,
+      issue: `Missing ${COMPLIANCE_CATEGORY_LABEL[r.category].toLowerCase()} document`,
+      dueDate: r.expiryDate,
+      daysRemaining: r.daysRemaining,
       priority: 'medium',
-      status: 'pending',
+      status: r.status,
       actionLabel: 'Upload document',
-      actionPath: recordActionPath(e.vehicle.id, e.id),
+      actionPath: recordActionPath(r.vehicle.id, r.id),
     });
   }
 
   // ---- Renewals within 90 days (including overdue) ----
-  const renewals: RenewalItem[] = enriched
-    .filter((e) => e.daysRemaining <= 90)
+  const renewals: RenewalItem[] = records
+    .filter((r) => r.daysRemaining <= 90)
     .sort((a, b) => a.daysRemaining - b.daysRemaining)
-    .map((e) => ({
-      id: `rn-${e.id}`,
-      recordId: e.id,
-      vehicleId: e.vehicle.id,
-      vehicleLabel: `${e.vehicle.make} ${e.vehicle.model}`,
-      registration: e.vehicle.registration,
-      fleetNumber: e.vehicle.fleetNumber,
-      department: e.vehicle.department,
-      category: e.category,
-      expiryDate: e.expiryDate,
-      daysRemaining: e.daysRemaining,
-      status: e.status,
-      assignedOfficer: e.officer,
+    .map((r) => ({
+      id: `rn-${r.id}`,
+      recordId: r.id,
+      vehicleId: r.vehicle.id,
+      vehicleLabel: `${r.vehicle.make} ${r.vehicle.model}`,
+      registration: r.vehicle.registration,
+      fleetNumber: r.vehicle.fleetNumber,
+      department: r.vehicle.department,
+      category: r.category,
+      expiryDate: r.expiryDate,
+      daysRemaining: r.daysRemaining,
+      status: r.status,
+      assignedOfficer: r.officer,
     }));
 
-  // ---- Expenditure (synthetic, scales with fleet and period) ----
-  const er = createRandom(vehicles.length * 13 + PERIOD_DAYS[period]);
-  const monthsInPeriod = PERIOD_DAYS[period] / 30.4;
-  const perVehicleMonthly: Partial<Record<ComplianceCategory, number>> = {
-    insurance: 118,
-    vehicle_licence: 22,
-    road_user_charge: 31,
-    roadworthiness: 9,
-    permit: 14,
-  };
-  const expenditure: ExpenditureByCategory[] = Object.entries(perVehicleMonthly)
-    .map(([category, base]) => ({
-      category: category as ComplianceCategory,
-      amount: Math.round(base * vehicles.length * monthsInPeriod * (0.85 + er.next() * 0.3)),
-    }))
-    .sort((a, b) => b.amount - a.amount);
-  const expenditureTotal = expenditure.reduce((s, e) => s + e.amount, 0);
+  // ---- Expenditure: recorded payments in the period, per currency ----
+  const from = toIsoDate(periodStart);
+  const to = toIsoDate(now);
+  const spend = spendEntries(ds).entries.filter((e) => e.date >= from && e.date <= to && e.vehicleId && ids.has(e.vehicleId));
+  const expenditure: ExpenditureByCurrency[] = summariseSpend(spend).map((s) => ({ currency: s.currency, total: s.total, outstanding: s.outstanding, byCategory: s.byCategory.map(({ key, label, amount }) => ({ key, label, amount })) }));
 
   // ---- Operational status ----
   const opOrder: OperationalStatus[] = ['in_operation', 'in_transit', 'standby', 'workshop', 'off_road'];
-  const operational = opOrder.map((status) => ({
-    status,
-    count: vehicles.filter((v) => v.operationalStatus === status).length,
-  }));
+  const operational = opOrder.map((status) => ({ status, count: vehicles.filter((v) => v.operationalStatus === status).length }));
 
   // ---- Departments ----
   const deptNames = [...new Set(vehicles.map((v) => v.department))];
   const departments: DepartmentCompliance[] = deptNames
     .map((department) => {
-      const dv = vehicles.filter((v) => v.department === department);
-      const compliant = dv.filter((v) => vehicleStatus.get(v.id) === 'compliant').length;
-      const outstandingDocuments = enriched.filter((e) => e.vehicle.department === department && !e.hasDocument).length;
+      const dv = scored.filter((s) => s.vehicle.department === department);
+      const compliant = dv.filter((s) => s.evaluation.status === 'compliant').length;
       return {
         department,
         vehicles: dv.length,
         compliant,
         rate: Math.round((compliant / dv.length) * 100),
-        outstandingDocuments,
+        outstandingDocuments: missingDocs.filter((r) => r.vehicle.department === department).length,
       };
     })
     .sort((a, b) => a.rate - b.rate);
 
-  // ---- Activity (latest audit events) ----
+  // ---- Activity (latest audit events for the filtered vehicles) ----
   const ACTIVITY_TYPE: Partial<Record<AuditEvent['action'], ActivityItem['type']>> = {
     created: 'vehicle_created',
     renewed: 'renewal_completed',
@@ -224,117 +225,83 @@ export function buildMockDashboard(organisationId: string, period: DashboardPeri
     unassigned: 'record_updated',
     status_changed: 'record_updated',
   };
-  const activity: ActivityItem[] = ds.audit.slice(0, 9).map((e) => ({
-    id: e.id,
-    type: e.action === 'created' && e.entity === 'driver' ? 'user_invited' : (ACTIVITY_TYPE[e.action] ?? 'record_updated'),
-    actor: e.actor,
-    actorRole: e.actorRole,
-    description: e.summary,
-    target: auditTarget(ds, e),
-    occurredAt: e.at,
-  }));
+  const filtered = !!(filters.department || filters.vehicleType);
+  const activity: ActivityItem[] = ds.audit
+    .filter((e) => !filtered || (e.vehicleId != null && ids.has(e.vehicleId)))
+    .slice(0, 9)
+    .map((e) => ({
+      id: e.id,
+      type: e.action === 'created' && e.entity === 'driver' ? 'user_invited' : (ACTIVITY_TYPE[e.action] ?? 'record_updated'),
+      actor: e.actor,
+      actorRole: e.actorRole,
+      description: e.summary,
+      target: auditTarget(ds, e),
+      occurredAt: e.at,
+    }));
 
   // ---- Insights: derived from the figures above ----
   const insights: Insight[] = [];
-  if (rateChange >= 0.5) {
+  if (Math.abs(rateChange) >= 0.5) {
     insights.push({
       id: 'in-trend',
-      tone: 'positive',
-      title: `Compliance rate up ${rateChange.toFixed(1)} pts`,
-      detail: `Item-level compliance moved from ${rateStart.toFixed(1)}% to ${rate.toFixed(1)}% over the selected period.`,
-      linkLabel: 'View trend',
-      linkPath: ROUTES.reports,
-    });
-  } else if (rateChange <= -0.5) {
-    insights.push({
-      id: 'in-trend',
-      tone: 'attention',
-      title: `Compliance rate down ${Math.abs(rateChange).toFixed(1)} pts`,
-      detail: `Item-level compliance moved from ${rateStart.toFixed(1)}% to ${rate.toFixed(1)}% over the selected period.`,
-      linkLabel: 'View trend',
-      linkPath: ROUTES.reports,
+      tone: rateChange > 0 ? 'positive' : 'attention',
+      title: `Compliance rate ${rateChange > 0 ? 'up' : 'down'} ${Math.abs(rateChange).toFixed(1)} pts`,
+      detail: `Item-level compliance moved from ${rateStart.toFixed(1)}% to ${rate.toFixed(1)}% over the selected period, calculated from record history.`,
+      linkLabel: 'Open intelligence',
+      linkPath: ROUTES.intelligence,
     });
   }
-  const criticalOverdue = priorityActions.filter((p) => p.priority === 'critical');
-  const overdueVehicles = new Set(enriched.filter((e) => e.status === 'overdue').map((e) => e.vehicle.id)).size;
-  if (overdueVehicles > 0) {
+  const nonCompliantVehicles = scored.filter((s) => s.evaluation.status === 'overdue' || s.evaluation.status === 'missing').length;
+  if (nonCompliantVehicles > 0) {
+    const critical = priorityActions.filter((p) => p.priority === 'critical').length;
     insights.push({
       id: 'in-overdue',
       tone: 'critical',
-      title: `${overdueVehicles} vehicles have overdue items`,
-      detail: `${criticalOverdue.length} are expired licences or insurance policies and should be resolved before these vehicles are dispatched.`,
-      linkLabel: 'Review overdue',
+      title: `${nonCompliantVehicles} vehicle${nonCompliantVehicles === 1 ? ' has' : 's have'} expired or missing items`,
+      detail: `${critical} ${critical === 1 ? 'is an' : 'are'} expired or missing licence or insurance record${critical === 1 ? '' : 's'}. Resolve these before the vehicles are dispatched.`,
+      linkLabel: 'Review alerts',
       linkPath: ROUTES.renewals,
     });
   }
-  const next14 = enriched.filter((e) => e.daysRemaining >= 0 && e.daysRemaining <= 14).length;
+  const next14 = records.filter((r) => r.daysRemaining >= 0 && r.daysRemaining <= 14).length;
   if (next14 > 0) {
-    insights.push({
-      id: 'in-upcoming',
-      tone: 'attention',
-      title: `${next14} renewals fall due in the next 14 days`,
-      detail: 'Starting these renewals now avoids items lapsing into overdue status.',
-      linkLabel: 'Open renewals',
-      linkPath: ROUTES.renewals,
-    });
+    insights.push({ id: 'in-upcoming', tone: 'attention', title: `${next14} renewal${next14 === 1 ? '' : 's'} fall due in the next 14 days`, detail: 'Starting these renewals now avoids items lapsing into expired status.', linkLabel: 'Open renewals', linkPath: ROUTES.renewals });
+  }
+  if (counts.pending > 0) {
+    insights.push({ id: 'in-pending', tone: 'info', title: `${counts.pending} item${counts.pending === 1 ? '' : 's'} awaiting verification`, detail: 'Uploaded records count as compliant only after they are verified against the original.', linkLabel: 'Open Document Centre', linkPath: ROUTES.documents });
   }
   const worstDocs = [...departments].sort((a, b) => b.outstandingDocuments - a.outstandingDocuments)[0];
   if (worstDocs && worstDocs.outstandingDocuments > 0) {
-    insights.push({
-      id: 'in-docs',
-      tone: 'info',
-      title: `${worstDocs.department} has ${worstDocs.outstandingDocuments} missing documents`,
-      detail: 'The highest number of compliance records without supporting documents of any department.',
-      linkLabel: 'Open Document Centre',
-      linkPath: ROUTES.documents,
-    });
+    insights.push({ id: 'in-docs', tone: 'info', title: `${worstDocs.department} has ${worstDocs.outstandingDocuments} missing documents`, detail: 'The most compliance records without supporting documents of any department.', linkLabel: 'Open Document Centre', linkPath: ROUTES.documents });
   }
-  const largestSpend = expenditure[0];
-  if (largestSpend) {
+  for (const e of expenditure) {
+    const top = e.byCategory[0];
+    if (!top || !e.total) continue;
     insights.push({
-      id: 'in-spend',
+      id: `in-spend-${e.currency}`,
       tone: 'info',
-      title: `${COMPLIANCE_CATEGORY_LABEL[largestSpend.category]} is the largest cost`,
-      detail: `${formatCurrencyCompact(largestSpend.amount)} of ${formatCurrencyCompact(expenditureTotal)} recorded compliance expenditure in the period (${Math.round((largestSpend.amount / expenditureTotal) * 100)}%).`,
+      title: `${top.label} is the largest ${e.currency} cost`,
+      detail: `${formatMoney({ amount: top.amount, currency: e.currency })} of ${formatMoney({ amount: e.total, currency: e.currency })} recorded in ${e.currency} in the period (${Math.round((top.amount / e.total) * 100)}%).`,
       linkLabel: 'Open Finance',
       linkPath: ROUTES.finance,
     });
   }
 
-  const lastMonth = trend[trend.length - 1]!;
-  const renewalCompletion = Math.round((lastMonth.renewalsCompleted / lastMonth.renewalsDue) * 100);
+  const lastMonth = trend[trend.length - 1];
+  const renewalCompletion = lastMonth && lastMonth.renewalsDue ? Math.round((lastMonth.renewalsCompleted / lastMonth.renewalsDue) * 100) : null;
+  const pct = (n: number, d: number) => (d ? Math.round((n / d) * 100) : 0);
 
   return {
     organisationId,
     period,
     generatedAt: now.toISOString(),
+    filters,
+    options: analyticsOptions(ds),
     kpis: [
-      {
-        id: 'fleet',
-        label: 'Total fleet assets',
-        value: vehicles.length,
-        change: fleetChange,
-        changeIsGood: true,
-        description: `${addedInPeriod} added`,
-      },
-      {
-        id: 'compliant',
-        label: 'Compliant vehicles',
-        value: compliantVehicles,
-        description: `${Math.round((compliantVehicles / vehicles.length) * 100)}% of fleet`,
-      },
-      {
-        id: 'expiring',
-        label: 'Expiring items',
-        value: expiringCount,
-        description: 'Due within 30 days',
-      },
-      {
-        id: 'overdue',
-        label: 'Overdue items',
-        value: overdueCount,
-        description: `Across ${overdueVehicles} vehicles`,
-      },
+      { id: 'fleet', label: 'Total fleet assets', value: vehicles.length, change: fleetChange, changeIsGood: true, description: `${addedInPeriod} added` },
+      { id: 'compliant', label: 'Compliant vehicles', value: compliantVehicles, description: `${pct(compliantVehicles, vehicles.length)}% of fleet` },
+      { id: 'expiring', label: 'Expiring items', value: counts.expiring, description: `Due within ${ds.settings.policy.expiringWindowDays} days` },
+      { id: 'overdue', label: 'Expired or missing', value: counts.overdue + counts.missing, description: `${counts.overdue} expired · ${counts.missing} missing` },
       {
         id: 'rate',
         label: 'Compliance rate',
@@ -342,56 +309,31 @@ export function buildMockDashboard(organisationId: string, period: DashboardPeri
         unit: '%',
         change: prevMonth ? Math.round((rate - prevMonth.complianceRate) * 10) / 10 : undefined,
         changeIsGood: true,
-        description: 'pts vs prior month',
+        description: 'pts vs prior month end',
       },
     ],
     distribution,
-    readiness: { rate, compliantItems, totalItems: enriched.length },
+    readiness: { rate, compliantItems: readinessRaw.compliant, totalItems: readinessRaw.total },
     priorityActions,
     renewals,
     indicators: [
-      { id: 'rate', label: 'Fleet compliance rate', value: `${Math.round(rate)}%`, caption: 'of all items', tone: 'brand', ratio: rate },
-      {
-        id: 'attention',
-        label: 'Vehicles requiring attention',
-        value: String(attentionVehicles),
-        caption: `of ${vehicles.length}`,
-        tone: 'warning',
-        ratio: (attentionVehicles / vehicles.length) * 100,
-      },
-      {
-        id: 'upcoming',
-        label: 'Upcoming renewals',
-        value: String(expiringCount),
-        caption: 'next 30 days',
-        tone: 'brand',
-      },
-      {
-        id: 'documents',
-        label: 'Outstanding documentation',
-        value: String(missingDocs.length),
-        caption: 'records',
-        tone: 'danger',
-      },
+      { id: 'rate', label: 'Fleet compliance rate', value: `${Math.round(rate)}%`, caption: 'of required items', tone: 'brand', ratio: rate },
+      { id: 'attention', label: 'Vehicles requiring attention', value: String(attentionVehicles), caption: `of ${vehicles.length}`, tone: 'warning', ratio: pct(attentionVehicles, vehicles.length) },
+      { id: 'upcoming', label: 'Upcoming renewals', value: String(counts.expiring), caption: `next ${ds.settings.policy.expiringWindowDays} days`, tone: 'brand' },
+      { id: 'documents', label: 'Outstanding documentation', value: String(missingDocs.length), caption: 'records', tone: 'danger' },
       {
         id: 'spend',
         label: 'Compliance expenditure',
-        value: formatCurrencyCompact(expenditureTotal),
-        caption: 'in period',
+        value: expenditure.length ? expenditure.map((e) => compact(e.total, e.currency)).join(' · ') : 'None recorded',
+        caption: 'in period, per currency',
         tone: 'neutral',
       },
-      {
-        id: 'completion',
-        label: 'Renewals completed this month',
-        value: `${renewalCompletion}%`,
-        caption: `${lastMonth.renewalsCompleted} of ${lastMonth.renewalsDue}`,
-        tone: 'success',
-        ratio: renewalCompletion,
-      },
+      renewalCompletion == null
+        ? { id: 'completion', label: 'Renewals completed this month', value: '—', caption: 'nothing due this month', tone: 'success' }
+        : { id: 'completion', label: 'Renewals completed this month', value: `${renewalCompletion}%`, caption: `${lastMonth!.renewalsCompleted} of ${lastMonth!.renewalsDue}`, tone: 'success', ratio: renewalCompletion },
     ],
     trend: periodTrend.length >= 6 ? periodTrend : trend.slice(-6),
     expenditure,
-    expenditureTotal,
     operational,
     departments,
     activity,

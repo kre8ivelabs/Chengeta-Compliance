@@ -1,4 +1,4 @@
-import type { ComplianceCategory, ComplianceStatus, OperationalStatus, Priority } from './compliance';
+import type { ComplianceCategory, ComplianceStatus, Currency, OperationalStatus, Priority } from './compliance';
 
 export type DashboardPeriod = '30d' | '90d' | '6m' | '12m';
 
@@ -60,14 +60,24 @@ export interface FleetIndicator {
 
 export interface TrendPoint {
   month: string;
+  /** Last day of the month, or today for the latest point. */
+  date: string;
   renewalsCompleted: number;
   renewalsDue: number;
   complianceRate: number;
 }
 
-export interface ExpenditureByCategory {
-  category: ComplianceCategory;
-  amount: number;
+/** Totals for one currency. Currencies are never added together. */
+export interface ExpenditureByCurrency {
+  currency: Currency;
+  total: number;
+  outstanding: number;
+  byCategory: { key: string; label: string; amount: number }[];
+}
+
+export interface DashboardFilters {
+  department?: string;
+  vehicleType?: string;
 }
 
 export interface OperationalCount {
@@ -121,8 +131,9 @@ export interface DashboardSummary {
   renewals: RenewalItem[];
   indicators: FleetIndicator[];
   trend: TrendPoint[];
-  expenditure: ExpenditureByCategory[];
-  expenditureTotal: number;
+  expenditure: ExpenditureByCurrency[];
+  filters: DashboardFilters;
+  options: { departments: string[]; vehicleTypes: string[] };
   operational: OperationalCount[];
   departments: DepartmentCompliance[];
   activity: ActivityItem[];

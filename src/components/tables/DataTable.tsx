@@ -155,7 +155,7 @@ export function DataTable<T>({
 
   return (
     <div>
-      <div className="overflow-x-auto">
+      <div className="relative overflow-x-auto">
         <table className="w-full min-w-[640px] border-collapse text-xs">
           <caption className="sr-only">{caption}</caption>
           <thead>

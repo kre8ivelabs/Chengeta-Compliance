@@ -1,4 +1,6 @@
 import type { ComplianceCategory, OperationalStatus, VehicleType } from '@/types/compliance';
+import { DEFAULT_WORKFLOW_TEMPLATES, type WorkflowInstance, type WorkflowTemplate } from '@/domain/workflows';
+import type { RecordedExchangeRate } from '@/types/intelligence';
 import type { Integration } from '@/types/integrations';
 import { DEFAULT_POLICY, driverRequirementLevels, vehicleRequirementLevels } from '@/domain/compliance/policy';
 import type { Driver, FuelType, LicenceClass, Vehicle } from '@/types/fleet';
@@ -32,6 +34,9 @@ export interface MockDataset extends OperationsDataset {
   alertsReconciledAt: string | null;
   /** Created on first use from the integration templates (integrations.mock.ts). */
   integrations: Integration[] | null;
+  workflowTemplates: WorkflowTemplate[];
+  workflows: WorkflowInstance[];
+  exchangeRates: RecordedExchangeRate[];
 }
 
 type Rng = ReturnType<typeof createRandom>;
@@ -429,7 +434,7 @@ export function generateDataset(organisationId: string, today: Date): MockDatase
   settings.departments = [...new Set([...vehicles.map((v) => v.department), ...drivers.map((d) => d.department)])].sort();
   settings.branches = [...new Set([...vehicles.map((v) => v.branch), ...drivers.map((d) => d.branch)])].sort();
   const ops = generateOperations(organisationId, today, vehicles, records, domain);
-  return { vehicles, drivers, records, documents, audit, settings, ...ops, alerts: [], notificationLog: [], alertsReconciledAt: null, integrations: null };
+  return { vehicles, drivers, records, documents, audit, settings, ...ops, alerts: [], notificationLog: [], alertsReconciledAt: null, integrations: null, workflowTemplates: DEFAULT_WORKFLOW_TEMPLATES.map((t) => ({ ...t, steps: t.steps.map((x) => ({ ...x })) })), workflows: [], exchangeRates: [] };
 }
 
 const REJECTION_REASONS = ['Document is illegible.', 'Reference on the document does not match the record.', 'Expiry date on the document differs from the record.'];

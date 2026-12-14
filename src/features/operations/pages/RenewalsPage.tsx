@@ -204,7 +204,7 @@ function Rules() {
           )
         }
       />
-      <CardBody className="overflow-x-auto">
+      <CardBody className="relative overflow-x-auto">
         {error && (
           <p role="alert" className="mb-3 text-xs text-danger-text">
             {error}

@@ -18,6 +18,7 @@ import { COMPLIANCE_CATEGORY_LABEL, ROLE_LABEL } from '@/constants/labels';
 import { reminderStageLabel } from '@/domain/compliance/status';
 import type { AlertPriority } from '@/domain/alerts';
 import { errorMessage } from '@/services/api/errors';
+import { AlertWorkflowSection } from '@/features/workflows/AlertWorkflowSection';
 import { formatDate, formatDateTime } from '@/utils/format';
 
 const HISTORY_LABEL: Record<string, string> = {
@@ -98,8 +99,10 @@ export function AlertDetailModal({ alertId, onClose }: { alertId: string | null;
             ]}
           />
 
+          <AlertWorkflowSection alert={a} canManage={canManage} onNavigate={onClose} />
+
           {canManage && (
-            <section aria-label="Workflow" className="space-y-3 rounded-lg border border-line p-4">
+            <section aria-label="Alert handling" className="space-y-3 rounded-lg border border-line p-4">
               <div className="grid gap-3 sm:grid-cols-3">
                 <FormField label="Assignee">
                   {(ids) => (

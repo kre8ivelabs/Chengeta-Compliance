@@ -7,6 +7,8 @@ import {
   ClipboardCheck,
   CreditCard,
   FileStack,
+  GitBranch,
+  Gauge,
   IdCard,
   Landmark,
   LayoutDashboard,
@@ -145,6 +147,14 @@ export const NAVIGATION: NavGroup[] = [
         description: 'Renewal calendar, overdue items, alert history and notification intervals.',
         phase: 4,
       },
+      {
+        id: 'workflows',
+        label: 'Workflows',
+        path: ROUTES.workflows,
+        icon: GitBranch,
+        description: 'Step-by-step renewal and follow-up workflows, assigned by role.',
+        phase: 5,
+      },
     ],
   },
   {
@@ -175,6 +185,15 @@ export const NAVIGATION: NavGroup[] = [
     id: 'intelligence',
     label: 'Intelligence',
     items: [
+      {
+        id: 'compliance-intelligence',
+        label: 'Compliance Intelligence',
+        shortLabel: 'Intelligence',
+        path: ROUTES.intelligence,
+        icon: Gauge,
+        description: 'Explainable scores by vehicle, department and organisation, with trends and risk.',
+        phase: 5,
+      },
       {
         id: 'reports',
         label: 'Reports & Analytics',

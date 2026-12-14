@@ -172,6 +172,8 @@ export type AuditEntity =
   | 'invoice'
   | 'ticket'
   | 'report'
+  | 'workflow'
+  | 'exchange_rate'
   | 'organisation';
 
 export interface AuditEvent {

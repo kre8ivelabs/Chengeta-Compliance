@@ -27,7 +27,7 @@ export function ScoreExplanation({ evaluation }: { evaluation: SubjectEvaluation
           ))}
         </ul>
       )}
-      <div className="overflow-x-auto">
+      <div className="relative overflow-x-auto">
         <table className="w-full min-w-[520px] text-left text-xs">
           <caption className="sr-only">Score breakdown by requirement</caption>
           <thead className="border-b border-line text-2xs uppercase tracking-[0.05em] text-ink-secondary">
