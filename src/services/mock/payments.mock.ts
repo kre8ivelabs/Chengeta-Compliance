@@ -1079,7 +1079,8 @@ export async function receiveWebhook(providerId: string, rawBody: string, signat
     savePlatform();
     return ev;
   };
-  if (!sig.valid) return record({ eventId: body.eventId ?? '(unknown)', signatureValid: false, outcome: 'rejected', detail: sig.reason, transactionId: null });
+  // The transaction id of a rejected notification is kept only so staff can see what was attempted; nothing is applied.
+  if (!sig.valid) return record({ eventId: body.eventId ?? '(unknown)', signatureValid: false, outcome: 'rejected', detail: `Signature check failed: ${sig.reason}`, transactionId: p.transactions.some((t) => t.id === body.transactionId) ? (body.transactionId ?? null) : null });
   if (!body.eventId || !body.transactionId) return record({ eventId: body.eventId ?? '(unknown)', signatureValid: true, outcome: 'rejected', detail: 'Notification is missing its event or transaction id.', transactionId: null });
   if (p.webhookEvents.some((e) => e.providerId === providerId && e.eventId === body.eventId && e.outcome === 'applied')) {
     return record({ eventId: body.eventId, signatureValid: true, outcome: 'duplicate', detail: 'Already processed; ignored.', transactionId: body.transactionId });

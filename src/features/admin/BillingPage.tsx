@@ -484,7 +484,7 @@ function ReportPaymentModal({ invoice, onClose }: { invoice: Invoice | null; onC
   );
 }
 
-function InvoicesTab({ data, canManage }: { data: BillingOverview; canManage: boolean }) {
+export function InvoicesTab({ data, canManage }: { data: BillingOverview; canManage: boolean }) {
   const { current } = useOrganisation();
   const { notify } = useToast();
   const payInvoice = usePayInvoice();

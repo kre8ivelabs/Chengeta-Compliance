@@ -33,6 +33,8 @@ const InspectionsPage = lazy(() => import('@/features/operations/pages/Inspectio
 const IntegrationsPage = lazy(() => import('@/features/integrations/IntegrationsPage'));
 const IntelligencePage = lazy(() => import('@/features/intelligence/IntelligencePage'));
 const FinancePage = lazy(() => import('@/features/finance/FinancePage'));
+const PaymentsCentrePage = lazy(() => import('@/features/payments/PaymentsCentrePage'));
+const CheckoutSimulatorPage = lazy(() => import('@/features/payments/CheckoutSimulatorPage'));
 const WorkflowsPage = lazy(() => import('@/features/workflows/WorkflowsPage'));
 const ReportsPage = lazy(() => import('@/features/reports/ReportsPage'));
 const DocumentsPage = lazy(() => import('@/features/documents/pages/DocumentsPage'));
@@ -48,6 +50,7 @@ const standalone = (node: ReactNode) => <Suspense fallback={<FullScreenLoader />
 
 /** Modules delivered so far. Everything else in the navigation renders its planned-scope page. */
 const DELIVERED = new Set<string>([
+  ROUTES.payments,
   ROUTES.dashboard,
   ROUTES.vehicles,
   ROUTES.complianceProfiles,
@@ -117,6 +120,8 @@ export const router = createBrowserRouter([
               { path: ROUTES.integrations, element: <IntegrationsPage /> },
               { path: ROUTES.intelligence, element: <IntelligencePage /> },
               { path: ROUTES.finance, element: <FinancePage /> },
+              { path: ROUTES.payments, element: <PaymentsCentrePage /> },
+              { path: ROUTES.paymentCheckout, element: <CheckoutSimulatorPage /> },
               { path: ROUTES.workflows, element: <WorkflowsPage /> },
               { path: ROUTES.reports, element: <ReportsPage /> },
               { path: ROUTES.organisation, element: <OrganisationSettingsPage /> },

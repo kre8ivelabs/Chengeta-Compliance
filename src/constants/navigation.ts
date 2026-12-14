@@ -1,5 +1,6 @@
 import type { LucideIcon } from 'lucide-react';
 import {
+  Banknote,
   BarChart3,
   BellRing,
   Building2,
@@ -185,6 +186,15 @@ export const NAVIGATION: NavGroup[] = [
         icon: FileStack,
         description: 'Private document storage with categories, versions, associations and expiry monitoring.',
         phase: 5,
+      },
+      {
+        id: 'payments',
+        label: 'Finance & Payments',
+        shortLabel: 'Payments',
+        path: ROUTES.payments,
+        icon: Banknote,
+        description: 'Invoices, arrears, quotations, payment approvals, receipts and reconciliation. No funds are held.',
+        phase: 7,
       },
       {
         id: 'finance',
