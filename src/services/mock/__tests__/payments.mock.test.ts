@@ -245,7 +245,7 @@ describe('commercial administration', () => {
     const inv = before.invoices[0]!;
     const snapshot = structuredClone(inv);
     const starter = before.plans.find((p) => p.code === 'starter')!;
-    const after = await a.updatePlan('starter', { ...starter, monthlyPriceMinor: 5_900 });
+    const after = await a.updatePlan('starter', { ...starter, monthlyPriceMinor: 5_900 }, 'Annual price review approved');
     expect(after.plans.find((p) => p.code === 'starter')!.version).toBe(starter.version + 1);
     expect(after.pricingChanges[0]!.changes.some((c) => c.field === 'monthly price')).toBe(true);
     expect(after.invoices.find((i) => i.id === inv.id)!.lines).toEqual(snapshot.lines);
@@ -259,7 +259,7 @@ describe('commercial administration', () => {
 
   it('only CHENGETA staff can change prices', async () => {
     await signIn('admin.customer@example.com');
-    await expect(m.admin.mockCommercialAdminService.updateSettings({ annualDiscountPercent: 50, paymentTermsDays: 0 })).rejects.toMatchObject({ status: 403 });
+    await expect(m.admin.mockCommercialAdminService.updateSettings({ annualDiscountPercent: 50, paymentTermsDays: 0 }, 'Attempted price change by a customer')).rejects.toMatchObject({ status: 403 });
   });
 
   it('issues credit notes without editing the invoice lines, and refuses unpriced services', async () => {

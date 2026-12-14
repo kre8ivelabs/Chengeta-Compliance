@@ -315,6 +315,31 @@ export function platformAdminRoutes(db: Db, env: Env): Router {
     res.json({ data: { plans: plans.map(planDto), settings: { ...settingsDto(settings), pastDueGraceDays: settings.pastDueGraceDays, manualPaymentInstructions: settings.manualPaymentInstructions }, history: history.map((h) => ({ id: h.id, at: h.at.toISOString(), actor: h.actor, subject: h.subject, version: h.version, changes: h.changes, reason: h.reason })) } });
   });
 
+  /** Everything the pricing and billing administration screens need, in the shape the web app uses. */
+  r.get('/commercial', async (req, res) => {
+    const a = authOf(req);
+    if (!platformRoleHas(a.platformRole, 'platform:pricing:manage') && !platformRoleHas(a.platformRole, 'platform:billing:read')) throw forbidden('CHENGETA staff only.');
+    const canBilling = platformRoleHas(a.platformRole, 'platform:billing:read');
+    const [plans, settings, history, subs, invoices] = await Promise.all([
+      db.plan.findMany({ orderBy: { maxVehicles: 'asc' } }),
+      commercialSettings(db),
+      db.pricingChange.findMany({ orderBy: { at: 'desc' }, take: 200 }),
+      db.subscription.findMany({ include: { plan: true, organisation: { select: { name: true } } } }),
+      canBilling ? db.subscriptionInvoice.findMany({ orderBy: { issuedAt: 'desc' }, take: 500 }) : Promise.resolve([]),
+    ]);
+    res.json({
+      data: {
+        plans: plans.map(planDto),
+        settings: settingsDto(settings),
+        pricingChanges: history.map((h) => ({ id: h.id, at: h.at.toISOString(), actor: h.actor, subject: h.subject, version: h.version, changes: h.changes, reason: h.reason })),
+        customTerms: subs.map((x) => ({ organisationId: x.organisationId, organisationName: x.organisation.name, planCode: x.plan.code, terms: x.customTerms ?? null })).sort((p, q) => p.organisationName.localeCompare(q.organisationName)),
+        invoices: invoices.map(invoiceDto),
+        creditNotes: [],
+        manualPaymentInstructions: settings.manualPaymentInstructions,
+      },
+    });
+  });
+
   const planInput = z.object({
     name: z.string().trim().min(2).max(60),
     description: z.string().trim().max(300),
@@ -387,7 +412,7 @@ export function platformAdminRoutes(db: Db, env: Env): Router {
   r.post('/invoices/:id/confirm-payment', async (req, res) => {
     const a = requirePlatform(req, 'platform:billing:manage');
     const id = parse(uuid, req.params.id);
-    const body = parse(z.object({ amountMinor: z.number().int().positive(), reference: z.string().trim().min(4).max(80), method: z.enum(['bank_transfer', 'cash_deposit', 'provider_settlement']).default('bank_transfer'), reason }), req.body);
+    const body = parse(z.object({ amountMinor: z.number().int().positive().optional(), reference: z.string().trim().min(4).max(80), method: z.enum(['bank_transfer', 'cash_deposit', 'provider_settlement']).default('bank_transfer'), reason }), req.body);
     const why = requireReason(body.reason);
     const out = await serial(db, async (tx) => {
       const inv = await tx.subscriptionInvoice.findUnique({ where: { id } });
@@ -395,15 +420,16 @@ export function platformAdminRoutes(db: Db, env: Env): Router {
       if (inv.status === 'void') throw conflict('This invoice is void.');
       const balance = balanceOf(inv);
       if (balance <= 0) throw conflict('This invoice has no balance to pay.');
-      if (body.amountMinor > balance) throw invalid(`The amount is more than the balance (${inv.currency} ${(balance / 100).toFixed(2)}). Record only what was received for this invoice.`, { amountMinor: ['More than the balance due.'] });
+      const amountMinor = body.amountMinor ?? balance;
+      if (amountMinor > balance) throw invalid(`The amount is more than the balance (${inv.currency} ${(balance / 100).toFixed(2)}). Record only what was received for this invoice.`, { amountMinor: ['More than the balance due.'] });
       const dup = await tx.invoicePayment.findUnique({ where: { invoiceId_reference: { invoiceId: id, reference: body.reference } } });
       if (dup) throw conflict('A payment with this reference is already recorded for this invoice.');
       const n = await nextNumber(tx, `receipt-chengeta-${new Date().getUTCFullYear()}`);
-      const pay = await tx.invoicePayment.create({ data: { receiptNumber: `RCT-C-${new Date().getUTCFullYear()}-${String(n).padStart(5, '0')}`, organisationId: inv.organisationId, invoiceId: id, amountMinor: body.amountMinor, currency: inv.currency, method: body.method, reference: body.reference, confirmation: 'manual_confirmation', confirmedById: a.userId, confirmedBy: a.name, reason: why } });
-      const paid = inv.paidMinor + body.amountMinor;
+      const pay = await tx.invoicePayment.create({ data: { receiptNumber: `RCT-C-${new Date().getUTCFullYear()}-${String(n).padStart(5, '0')}`, organisationId: inv.organisationId, invoiceId: id, amountMinor: amountMinor, currency: inv.currency, method: body.method, reference: body.reference, confirmation: 'manual_confirmation', confirmedById: a.userId, confirmedBy: a.name, reason: why } });
+      const paid = inv.paidMinor + amountMinor;
       const full = paid + inv.creditedMinor >= inv.totalMinor;
       await tx.subscriptionInvoice.update({ where: { id }, data: { paidMinor: paid, status: full ? 'paid' : 'partially_paid', ...(full ? { paidAt: new Date() } : {}) } });
-      await postLedgerCredit(tx, inv.organisationId, inv.number, `Payment ${body.reference} against ${inv.number}`, body.amountMinor, inv.currency, pay.id, a.name);
+      await postLedgerCredit(tx, inv.organisationId, inv.number, `Payment ${body.reference} against ${inv.number}`, amountMinor, inv.currency, pay.id, a.name);
       let activated = false;
       const sub = await tx.subscription.findUnique({ where: { organisationId: inv.organisationId }, include: { plan: true } });
       if (full && sub && inv.kind === 'subscription' && inv.periodStart === null && (sub.status === 'trialing' || sub.status === 'expired')) {
@@ -412,9 +438,9 @@ export function platformAdminRoutes(db: Db, env: Env): Router {
         await tx.subscription.update({ where: { id: sub.id }, data: { status: 'active', trialEndsAt: null, currentPeriodStart: start, currentPeriodEnd: end, version: { increment: 1 } } });
         await subEvent(tx, inv.organisationId, `CHENGETA (${a.name})`, 'activated', `Payment of ${inv.number} confirmed. ${sub.plan.name} subscription active until ${end.toISOString().slice(0, 10)}.`);
         activated = true;
-      } else await subEvent(tx, inv.organisationId, `CHENGETA (${a.name})`, 'payment_confirmed', `Payment ${body.reference} of ${inv.currency} ${(body.amountMinor / 100).toFixed(2)} confirmed against ${inv.number}.`);
+      } else await subEvent(tx, inv.organisationId, `CHENGETA (${a.name})`, 'payment_confirmed', `Payment ${body.reference} of ${inv.currency} ${(amountMinor / 100).toFixed(2)} confirmed against ${inv.number}.`);
       await tx.auditEvent.create({ data: { organisationId: inv.organisationId, entity: 'invoice', entityId: id, action: 'payment_confirmed', summary: `confirmed payment ${body.reference} against invoice ${inv.number}${activated ? '; the subscription is now active' : ''}.`, actorId: a.userId, actor: a.name, actorRole: 'CHENGETA Finance', ip: req.ip ?? null } });
-      await platformAudit(tx, a, 'invoice_payment_confirmed', inv.organisationId, `Confirmed ${inv.currency} ${(body.amountMinor / 100).toFixed(2)} (${body.reference}) against ${inv.number}${activated ? '; subscription activated' : ''}. Reason: ${why}`);
+      await platformAudit(tx, a, 'invoice_payment_confirmed', inv.organisationId, `Confirmed ${inv.currency} ${(amountMinor / 100).toFixed(2)} (${body.reference}) against ${inv.number}${activated ? '; subscription activated' : ''}. Reason: ${why}`);
       await syncSubscription(tx, inv.organisationId);
       return { invoice: invoiceDto(await tx.subscriptionInvoice.findUniqueOrThrow({ where: { id } })), receiptNumber: pay.receiptNumber, activated };
     });

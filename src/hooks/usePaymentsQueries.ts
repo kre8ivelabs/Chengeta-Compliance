@@ -100,14 +100,14 @@ function useAdmin<A, R>(fn: (a: A) => Promise<R>) {
 }
 export const useCommercialAdmin = () => useQuery({ queryKey: ['platform', 'commercial'], queryFn: () => commercialAdminService.view() });
 export const usePaymentsAdmin = () => useQuery({ queryKey: ['platform', 'payments'], queryFn: () => commercialAdminService.payments() });
-export const useUpdatePlan = () => useAdmin((a: { code: PlanCode; input: PlanConfigInput }) => commercialAdminService.updatePlan(a.code, a.input));
-export const useUpdateCommercialSettings = () => useAdmin((a: Pick<CommercialSettings, 'annualDiscountPercent' | 'paymentTermsDays'>) => commercialAdminService.updateSettings(a));
-export const useUpdateServiceFee = () => useAdmin((a: { code: string; input: Pick<ServiceFee, 'name' | 'amountMinor' | 'unit' | 'active'> }) => commercialAdminService.updateServiceFee(a.code, a.input));
-export const useSetCustomTerms = () => useAdmin((a: { orgId: string; terms: Omit<CustomTerms, 'agreedBy' | 'agreedAt'> | null }) => commercialAdminService.setCustomTerms(a.orgId, a.terms));
-export const useSetPaymentInstructions = () => useAdmin((text: string) => commercialAdminService.setPaymentInstructions(text));
+export const useUpdatePlan = () => useAdmin((a: { code: PlanCode; input: PlanConfigInput; reason: string }) => commercialAdminService.updatePlan(a.code, a.input, a.reason));
+export const useUpdateCommercialSettings = () => useAdmin((a: Pick<CommercialSettings, 'annualDiscountPercent' | 'paymentTermsDays'> & { reason: string }) => commercialAdminService.updateSettings({ annualDiscountPercent: a.annualDiscountPercent, paymentTermsDays: a.paymentTermsDays }, a.reason));
+export const useUpdateServiceFee = () => useAdmin((a: { code: string; input: Pick<ServiceFee, 'name' | 'amountMinor' | 'unit' | 'active'>; reason: string }) => commercialAdminService.updateServiceFee(a.code, a.input, a.reason));
+export const useSetCustomTerms = () => useAdmin((a: { orgId: string; terms: Omit<CustomTerms, 'agreedBy' | 'agreedAt'> | null; reason: string }) => commercialAdminService.setCustomTerms(a.orgId, a.terms, a.reason));
+export const useSetPaymentInstructions = () => useAdmin((a: { text: string; reason: string }) => commercialAdminService.setPaymentInstructions(a.text, a.reason));
 export const useIssueSubscriptionInvoice = () => useAdmin((orgId: string) => commercialAdminService.issueSubscriptionInvoice(orgId));
 export const useIssueServiceInvoice = () => useAdmin((a: { orgId: string; feeCode: string; quantity: number; note: string }) => commercialAdminService.issueServiceInvoice(a.orgId, a.feeCode, a.quantity, a.note));
-export const useConfirmBankTransfer = () => useAdmin((a: { invoiceId: string; statementReference: string; amountMinor: number | null }) => commercialAdminService.confirmBankTransfer(a.invoiceId, a.statementReference, a.amountMinor));
+export const useConfirmBankTransfer = () => useAdmin((a: { invoiceId: string; statementReference: string; amountMinor: number | null; reason: string }) => commercialAdminService.confirmBankTransfer(a.invoiceId, a.statementReference, a.amountMinor, a.reason));
 export const useVoidInvoice = () => useAdmin((a: { invoiceId: string; reason: string }) => commercialAdminService.voidInvoice(a.invoiceId, a.reason));
 export const useIssueCreditNote = () => useAdmin((a: { invoiceId: string; amountMinor: number; reason: string }) => commercialAdminService.issueCreditNote(a.invoiceId, a.amountMinor, a.reason));
 export const useCompleteChengetaRefund = () => useAdmin((a: { refundId: string; bankReference: string }) => commercialAdminService.completeChengetaRefund(a.refundId, a.bankReference));

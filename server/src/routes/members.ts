@@ -81,7 +81,7 @@ export function memberRoutes(db: Db, env: Env): Router {
         const token = newToken();
         await tx.invitation.create({ data: { organisationId: t.orgId, userId: user.id, email: inv.email, name: inv.name, role: inv.role, department: inv.department || null, tokenHash: sha256(token), expiresAt: new Date(Date.now() + env.INVITATION_TTL_DAYS * 86_400_000), invitedById: t.auth.userId, invitedBy: t.auth.name } });
         await tx.outboundEmail.create({ data: { to: inv.email, template: 'invitation', subject: 'You are invited to CHENGETA Compliance', organisationId: t.orgId } });
-        await writeAudit(tx, req, { entity: 'user', entityId: user.id, action: 'invited', summary: `invited ${inv.name} (${inv.email}) as ${ROLE_LABEL[inv.role]}.` });
+        await writeAudit(tx, req, { entity: 'user', entityId: user.id, action: 'user_invited', summary: `invited ${inv.name} (${inv.email}) as ${ROLE_LABEL[inv.role]}.` });
         invited.push(memberDto(m));
         // The inviting administrator receives the link to pass on: no email provider is connected yet.
         links.push({ email: inv.email, url: `${env.WEB_ORIGIN}/invitation?token=${token}` });
@@ -119,7 +119,7 @@ export function memberRoutes(db: Db, env: Env): Router {
     const token = newToken();
     await db.$transaction(async (tx) => {
       await tx.invitation.update({ where: { id }, data: { tokenHash: sha256(token), expiresAt: new Date(Date.now() + env.INVITATION_TTL_DAYS * 86_400_000) } });
-      await writeAudit(tx, req, { entity: 'user', entityId: inv.userId, action: 'invited', summary: `issued a new invitation link for ${inv.email}.` });
+      await writeAudit(tx, req, { entity: 'user', entityId: inv.userId, action: 'user_invited', summary: `issued a new invitation link for ${inv.email}.` });
     });
     res.json({ data: { email: inv.email, url: `${env.WEB_ORIGIN}/invitation?token=${token}`, emailSent: false } });
   });
@@ -155,6 +155,8 @@ export function memberRoutes(db: Db, env: Env): Router {
     if (body.status === 'active' && m.status === 'deactivated') await assertCapacity(db, t.orgId, { users: 1 });
     const updated = await db.$transaction(async (tx) => {
       const u = await tx.membership.update({ where: { id: m.id }, data: { ...(body.role ? { role: body.role } : {}), ...(body.status ? { status: body.status } : {}) }, include: { user: true } });
+      // Withdrawing an invited person also cancels their link, so it cannot be accepted later.
+      if (body.status === 'deactivated' && m.status === 'invited') await tx.invitation.updateMany({ where: { userId: id, organisationId: t.orgId, acceptedAt: null, revokedAt: null }, data: { revokedAt: new Date() } });
       const changes = [
         ...(body.role && body.role !== m.role ? [{ field: 'role', from: ROLE_LABEL[m.role as OrganisationRole], to: ROLE_LABEL[body.role] }] : []),
         ...(body.status && body.status !== m.status ? [{ field: 'status', from: m.status, to: body.status }] : []),

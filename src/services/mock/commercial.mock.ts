@@ -26,13 +26,15 @@ import type { Organisation } from '@/types/organisation';
 import type { OrganisationMember } from '@/types/users';
 import type { AuditEvent, ComplianceRecord } from '@/types/records';
 import type { ModuleKey } from '@/types/commercial';
-import { TICKET_REOPEN_DAYS } from '@/types/commercial';
+import { TICKET_REOPEN_DAYS, type FleetImportRow, type ImportBatchSummary, type ImportColumnMapping, type TicketPriority } from '@/types/commercial';
+import { PLATFORM_ROLE_LABEL, PLATFORM_ROLE_PERMISSIONS, platformRoleHas, type PlatformPermission, type PlatformStaffRole } from '@/domain/platformPermissions';
+import { MOCK_STAFF, type MockStaff } from './data/platformStaff';
 import { ApiError } from '@/services/api/errors';
 import { ROLE_LABEL } from '@/constants/labels';
-import { addPeriod, ALL_MODULES, downgradeBlockers, effectiveTerms, planRank, subscriptionCharge } from '@/domain/entitlements';
+import { ALL_MODULES, downgradeBlockers, effectiveTerms, planRank, subscriptionCharge } from '@/domain/entitlements';
 import { providersFor } from '@/domain/payments/providers';
 import { createDefaultSettings } from '@/domain/settings';
-import { parseDriverImport, parseVehicleImport } from '@/domain/fleetImport';
+import { applyColumnMapping, parseDriverImport, parseVehicleImport } from '@/domain/fleetImport';
 import { mockDelay } from './delay';
 import { addDataset, auditTarget, currentRole, getDataset, newId, recordAudit, requirePermission, REGISTERED_ORG_PREFIX } from './db';
 import { createEmptyDataset } from './data/generate';
@@ -55,6 +57,7 @@ import {
   planOf,
   platform,
   requirePlatformAdmin,
+  requirePlatformPermission,
   savePlatform,
   subscriptionOf,
   usageOf,
@@ -151,7 +154,16 @@ function overview(orgId: string): BillingOverview {
     outstanding,
     paymentOptions: providersFor(chengeta, p.providers, plan.currency, true).map((x) => ({ providerName: x.name, mode: x.mode, channels: x.channels })),
     manualPaymentInstructions: p.manualPaymentInstructions,
+    pendingActivationInvoiceId: pendingActivation(orgId)?.id ?? null,
+    accountStatus: p.accountStatus[orgId] ?? 'active',
   });
+}
+
+/** The unpaid activation invoice of a trial, if the customer has asked to activate. */
+function pendingActivation(orgId: string) {
+  const sub = subscriptionOf(orgId);
+  if (sub.status !== 'trialing' && sub.status !== 'expired') return undefined;
+  return platform().invoices.find((i) => i.organisationId === orgId && i.kind === 'subscription' && i.periodStart === null && !['void', 'paid'].includes(i.status));
 }
 
 function event(orgId: string, type: SubscriptionEventType, summary: string) {
@@ -232,22 +244,24 @@ export const mockBillingService = {
     return mockDelay(overview(orgId), 250);
   },
 
-  /** Turns a trial into a paid subscription and issues the first invoice at current prices. */
+  /**
+   * Issues the activation invoice at current prices. The subscription stays
+   * on trial until CHENGETA finance confirms the payment has been received.
+   */
   async activate(orgId: string, period?: BillingPeriod): Promise<BillingOverview> {
     requirePermission('billing:manage');
     const sub = subscriptionOf(orgId);
     const plan = planByCode(sub.planCode);
-    if (sub.status !== 'trialing') throw conflict('Only a trial can be activated.');
+    if (sub.status !== 'trialing' && sub.status !== 'expired') throw conflict('Only a trial can be activated.');
+    if (pendingActivation(orgId)) throw conflict('An activation invoice is already waiting for payment.');
     if (period) sub.billingPeriod = period;
     const charge = subscriptionLines(orgId);
     if (!charge.priced) {
       throw conflict(plan.customAgreement ? `${plan.name} needs a signed agreement before activation. CHENGETA records the agreed terms, then you can activate.` : `CHENGETA has not set the ${plan.name} price yet, so the subscription cannot be activated.`);
     }
-    const start = nowIso();
-    Object.assign(sub, { status: 'active', trialEndsAt: null, currentPeriodStart: start, currentPeriodEnd: addPeriod(start, sub.billingPeriod) });
-    const inv = issueInvoice(orgId, 'subscription', charge, { at: start, period: [start, sub.currentPeriodEnd] });
-    event(orgId, 'activated', `${plan.name} subscription activated (${sub.billingPeriod}). Invoice ${inv.number} issued.`);
-    audit(orgId, { entity: 'subscription', entityId: orgId, action: 'subscription_changed', summary: `activated the ${plan.name} subscription (${sub.billingPeriod}); invoice ${inv.number} issued.` });
+    const inv = issueInvoice(orgId, 'subscription', charge, { period: null });
+    event(orgId, 'invoice_issued', `Activation invoice ${inv.number} issued for ${plan.name} (${sub.billingPeriod}). The subscription starts when CHENGETA confirms payment.`);
+    audit(orgId, { entity: 'subscription', entityId: orgId, action: 'subscription_changed', summary: `requested activation of the ${plan.name} subscription (${sub.billingPeriod}); invoice ${inv.number} issued.` });
     savePlatform();
     return mockDelay(overview(orgId), 350);
   },
@@ -296,7 +310,7 @@ export const mockRegistrationService = {
    * Creates an organisation, its administrator and a trial. Demonstration
    * only: accounts are kept in this browser, and passwords are not stored.
    */
-  async register(input: RegistrationInput): Promise<{ organisation: Organisation }> {
+  async register(input: RegistrationInput, _idempotencyKey?: string): Promise<{ organisation: Organisation }> {
     await mockDelay(null, 700);
     const p = platform();
     const o = input.organisation;
@@ -384,6 +398,19 @@ function onboardingView(orgId: string): OnboardingView {
   });
 }
 
+type StoredImport = ImportBatchSummary & { failedRows: FleetImportRow[] };
+const importsKey = (orgId: string) => `chengeta.demo.imports.${orgId}`;
+function readImports(orgId: string): StoredImport[] {
+  try {
+    return JSON.parse(window.localStorage.getItem(importsKey(orgId)) ?? '[]') as StoredImport[];
+  } catch {
+    return [];
+  }
+}
+function writeImports(orgId: string, list: StoredImport[]) {
+  window.localStorage.setItem(importsKey(orgId), JSON.stringify(list));
+}
+
 export const mockOnboardingService = {
   async get(orgId: string): Promise<OnboardingView> {
     assertMember(orgId);
@@ -405,9 +432,15 @@ export const mockOnboardingService = {
   },
 
   /** Validates (dryRun) or imports vehicles or drivers from CSV. Only valid rows are created. */
-  async importFleet(orgId: string, kind: ImportKind, csv: string, dryRun: boolean): Promise<FleetImportResult> {
+  async importFleet(orgId: string, kind: ImportKind, rawCsv: string, dryRun: boolean, opts: { fileName?: string; mapping?: ImportColumnMapping | null } = {}): Promise<FleetImportResult> {
     requirePermission(kind === 'vehicles' ? 'vehicles:write' : 'drivers:write');
     const ds = getDataset(orgId);
+    let csv: string;
+    try {
+      csv = applyColumnMapping(rawCsv, kind, opts.mapping);
+    } catch (e) {
+      throw invalid((e as Error).message, { mapping: [(e as Error).message] });
+    }
     let parsed;
     try {
       parsed =
@@ -442,9 +475,27 @@ export const mockOnboardingService = {
         }
       }
       const skipped = parsed.rows.length - created;
-      recordAudit(orgId, { entity: kind === 'vehicles' ? 'vehicle' : 'driver', entityId: newId('imp'), vehicleId: null, driverId: null, action: 'imported', summary: `imported ${created} ${kind === 'vehicles' ? 'vehicle' : 'driver'}${created === 1 ? '' : 's'} from CSV (${skipped} skipped).` });
+      const batchId = newId('imp');
+      recordAudit(orgId, { entity: kind === 'vehicles' ? 'vehicle' : 'driver', entityId: batchId, vehicleId: null, driverId: null, action: 'imported', summary: `imported ${created} ${kind === 'vehicles' ? 'vehicle' : 'driver'}${created === 1 ? '' : 's'} from CSV (${skipped} skipped).` });
+      const batches = readImports(orgId);
+      batches.unshift({ id: batchId, kind, fileName: opts.fileName?.slice(0, 180) || 'upload.csv', totalRows: parsed.rows.length, created, duplicates: parsed.counts.duplicate, invalid: parsed.counts.invalid, createdBy: actorName(), createdAt: nowIso(), failedRows: parsed.rows.filter((r) => r.status !== 'valid') });
+      writeImports(orgId, batches.slice(0, 100));
+      return mockDelay({ kind, dryRun, rows: parsed.rows, created, counts: parsed.counts, batchId }, 400);
     }
-    return mockDelay({ kind, dryRun, rows: parsed.rows, created, counts: parsed.counts }, 400);
+    return mockDelay({ kind, dryRun, rows: parsed.rows, created, counts: parsed.counts, batchId: null }, 400);
+  },
+
+  /** Import history (committed imports only). */
+  async imports(orgId: string, kind?: ImportKind): Promise<ImportBatchSummary[]> {
+    assertMember(orgId);
+    return mockDelay(readImports(orgId).filter((b) => !kind || b.kind === kind).map(({ failedRows: _f, ...b }) => b), 150);
+  },
+
+  async importBatch(orgId: string, id: string): Promise<ImportBatchSummary & { failedRows: FleetImportRow[] }> {
+    assertMember(orgId);
+    const b = readImports(orgId).find((x) => x.id === id);
+    if (!b) throw notFound('Import');
+    return mockDelay(b, 120);
   },
 };
 
@@ -465,6 +516,16 @@ export const mockUserAdminService = {
    * Records invitations. No email provider is connected in demonstration
    * mode, so nothing is sent; the result says so and gives the invitation link.
    */
+  /** Issues a fresh invitation link for someone who has not accepted yet; the old link stops working. */
+  async renewInvitation(orgId: string, memberId: string): Promise<{ email: string; url: string; emailSent: false }> {
+    requirePermission('users:manage');
+    const m = getDataset(orgId).members.find((x) => x.id === memberId);
+    if (!m) throw notFound('Member');
+    if (m.status !== 'invited') throw conflict('This person has already accepted or the invitation was withdrawn.');
+    audit(orgId, { entity: 'user', entityId: m.id, action: 'user_invited', summary: `issued a new invitation link for ${m.email}.` });
+    return mockDelay({ email: m.email, url: `${window.location.origin}/invitation?token=demo-${m.id}-${Date.now()}`, emailSent: false as const }, 250);
+  },
+
   async invite(orgId: string, invitations: Invitation[]): Promise<{ invited: OrganisationMember[]; links: { email: string; url: string }[]; emailSent: false }> {
     requirePermission('users:manage');
     const ds = getDataset(orgId);
@@ -558,6 +619,40 @@ export const mockAuditService = {
 // =====================================================================
 
 const TICKET_STATUS_LABEL: Record<TicketStatus, string> = { open: 'Open', assigned: 'Assigned', in_progress: 'In progress', waiting_for_customer: 'Waiting for customer', escalated: 'Escalated', resolved: 'Resolved', closed: 'Closed' };
+export type TicketPatch = { status?: TicketStatus; assigneeId?: string | null; priority?: TicketPriority; resolution?: string; note?: string };
+export interface StaffMember {
+  id: string;
+  name: string;
+  email: string;
+  role: PlatformStaffRole | null;
+}
+export interface StaffAccount extends StaffMember {
+  roleLabel: string;
+  status: 'invited' | 'active' | 'deactivated';
+  lastSignInAt: string | null;
+}
+
+const STAFF_KEY = 'chengeta.demo.platformStaff';
+function staffList(): MockStaff[] {
+  try {
+    const raw = window.localStorage.getItem(STAFF_KEY);
+    if (raw) return JSON.parse(raw) as MockStaff[];
+  } catch {
+    // fall through to the defaults
+  }
+  return structuredClone(MOCK_STAFF);
+}
+function saveStaff(list: MockStaff[]) {
+  window.localStorage.setItem(STAFF_KEY, JSON.stringify(list));
+}
+function staffAccount(x: MockStaff): StaffAccount {
+  return { id: x.id, name: `${x.firstName} ${x.lastName}`, email: x.email, role: x.role, roleLabel: PLATFORM_ROLE_LABEL[x.role], status: x.status, lastSignInAt: null };
+}
+function staffReason(reason: string): string {
+  const r = reason.trim();
+  if (r.length < 10 || r.length > 500) throw invalid('Give a reason (10–500 characters). It is kept in the platform audit log.', { reason: ['Give a reason (at least 10 characters).'] });
+  return r;
+}
 const TICKET_REOPEN_MS = TICKET_REOPEN_DAYS * 86_400_000;
 
 /** What a customer sees: internal notes removed, reopen eligibility computed. */
@@ -814,7 +909,7 @@ export const mockPlatformService = {
   },
 
   async setAccountStatus(orgId: string, status: AccountStatus, reason: string): Promise<PlatformOverview> {
-    requirePlatformAdmin();
+    requirePlatformPermission('platform:organisations:status');
     organisationOf(orgId);
     if (reason.trim().length < 5) throw invalid('Give a reason.', { reason: ['Give a reason.'] });
     const p = platform();
@@ -834,18 +929,37 @@ export const mockPlatformService = {
     return mockDelay(clone([...platform().tickets].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))), 200);
   },
 
-  async updateTicket(ticketId: string, patch: { status?: TicketStatus; assignee?: string | null; resolution?: string }): Promise<SupportTicket> {
-    requirePlatformAdmin();
+  async updateTicket(ticketId: string, patch: TicketPatch): Promise<SupportTicket> {
+    requirePlatformPermission('platform:support:manage');
     const t = findTicket(ticketId);
-    if (patch.assignee !== undefined && patch.assignee !== t.assignee) {
-      t.assignee = patch.assignee?.trim() || null;
-      ticketEvent(t, t.assignee ? `Assigned to ${t.assignee}.` : 'Unassigned.');
+    if (patch.assigneeId !== undefined && patch.assigneeId !== (t.assigneeId ?? null)) {
+      if (patch.assigneeId) {
+        const staff = staffList().find((x) => x.id === patch.assigneeId && x.status === 'active' && platformRoleHas(x.role, 'platform:support:manage'));
+        if (!staff) throw invalid('Choose an active CHENGETA support staff member.');
+        ticketEvent(t, `${t.assigneeId ? 'Reassigned' : 'Assigned'} to ${staff.firstName} ${staff.lastName}.`);
+        t.assigneeId = staff.id;
+        t.assignee = `${staff.firstName} ${staff.lastName}`;
+        if (t.status === 'open') t.status = 'assigned';
+      } else {
+        t.assigneeId = null;
+        t.assignee = null;
+        ticketEvent(t, 'Unassigned.');
+      }
+    }
+    if (patch.priority && patch.priority !== t.priority) {
+      ticketEvent(t, `Priority changed to ${patch.priority}.`);
+      t.priority = patch.priority;
     }
     if (patch.status && patch.status !== t.status) {
       if (patch.status === 'resolved' && !(patch.resolution ?? t.resolution)?.trim()) throw invalid('Describe the resolution.', { resolution: ['Describe the resolution.'] });
+      if (patch.status === 'escalated' && !patch.note?.trim()) throw invalid('Say why the ticket is escalated.', { note: ['Say why the ticket is escalated.'] });
+      if (patch.status === 'assigned' && !t.assigneeId) throw invalid('Choose who the ticket is assigned to.');
       if (patch.resolution) t.resolution = patch.resolution.trim();
       if (patch.status === 'resolved') t.resolvedAt = nowIso();
-      if (patch.status === 'escalated') t.escalatedAt = nowIso();
+      if (patch.status === 'escalated') {
+        t.escalatedAt = nowIso();
+        t.comments.push({ id: newId('tc'), author: actorName(), side: 'support', text: `Escalated: ${patch.note!.trim()}`, at: nowIso(), attachments: [], internal: true });
+      }
       t.status = patch.status;
       ticketEvent(t, `Status changed to ${TICKET_STATUS_LABEL[patch.status]}.`);
     }
@@ -854,7 +968,7 @@ export const mockPlatformService = {
   },
 
   async replyToTicket(ticketId: string, text: string, awaitCustomer: boolean, internal = false): Promise<SupportTicket> {
-    requirePlatformAdmin();
+    requirePlatformPermission('platform:support:manage');
     const t = findTicket(ticketId);
     if (text.trim().length < 2) throw invalid('Write a reply.', { text: ['Write a reply.'] });
     if (t.status === 'closed') throw conflict('This ticket is closed.');
@@ -871,7 +985,7 @@ export const mockPlatformService = {
 
   /** Asks a customer for access. Nothing is granted until their administrator decides. */
   async requestAccess(orgId: string, reason: string): Promise<SupportAccessRequest> {
-    requirePlatformAdmin();
+    requirePlatformPermission('platform:support_access:request');
     const org = organisationOf(orgId);
     if (reason.trim().length < 10) throw invalid('Explain why access is needed (at least 10 characters).', { reason: ['Explain why access is needed.'] });
     if (!getDataset(orgId).settings.allowSupportAccessRequests) throw conflict(`${org.name} does not accept support access requests.`);
@@ -890,6 +1004,70 @@ export const mockPlatformService = {
     requirePlatformAdmin();
     const p = platform();
     return mockDelay(clone({ requests: p.accessRequests, grants: p.grants }), 150);
+  },
+
+  /** The signed-in staff member's role and what it allows (the API enforces the same matrix). */
+  async me(): Promise<{ role: PlatformStaffRole; label: string; permissions: readonly PlatformPermission[] }> {
+    requirePlatformAdmin();
+    const role = readMockSession()!.user.platformRole as PlatformStaffRole;
+    return mockDelay({ role, label: PLATFORM_ROLE_LABEL[role], permissions: PLATFORM_ROLE_PERMISSIONS[role] }, 50);
+  },
+
+  async staff(): Promise<StaffMember[]> {
+    requirePlatformPermission('platform:support:read');
+    return mockDelay(staffList().filter((x) => x.status === 'active').map((x) => ({ id: x.id, name: `${x.firstName} ${x.lastName}`, email: x.email, role: x.role })), 100);
+  },
+
+  async users(): Promise<StaffAccount[]> {
+    requirePlatformPermission('platform:users:manage');
+    return mockDelay(staffList().map(staffAccount), 120);
+  },
+
+  async createUser(input: { email: string; firstName: string; lastName: string; role: PlatformStaffRole; reason: string }): Promise<{ id: string; email: string; role: PlatformStaffRole; setPasswordUrl: string | null; emailSent: false }> {
+    requirePlatformPermission('platform:users:manage');
+    const why = staffReason(input.reason);
+    const email = input.email.trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw invalid('Enter a valid email address.', { email: ['Enter a valid email address.'] });
+    if (!input.firstName.trim() || !input.lastName.trim()) throw invalid('Enter the person’s name.');
+    const list = staffList();
+    if (list.some((x) => x.email === email)) throw conflict('An account with this email already exists.');
+    const u: MockStaff = { id: newId('stf'), firstName: input.firstName.trim(), lastName: input.lastName.trim(), email, role: input.role, status: 'invited' };
+    saveStaff([...list, u]);
+    logPlatform('platform_user_created', null, `Created staff account ${email} as ${PLATFORM_ROLE_LABEL[input.role]}: ${why}`);
+    savePlatform();
+    // Demonstration: no email is sent and no password link exists.
+    return mockDelay({ id: u.id, email, role: u.role, setPasswordUrl: null, emailSent: false as const }, 200);
+  },
+
+  async updateUser(id: string, patch: { role?: PlatformStaffRole; status?: 'active' | 'deactivated' }, reason: string): Promise<void> {
+    requirePlatformPermission('platform:users:manage');
+    const why = staffReason(reason);
+    const list = staffList();
+    const u = list.find((x) => x.id === id);
+    if (!u) throw notFound('Staff account');
+    if (u.email === readMockSession()?.user.email) throw new ApiError(403, { code: 'forbidden', message: 'You cannot change your own staff account. Ask another super administrator.' });
+    if (patch.status === 'active' && u.status === 'invited') throw conflict('This person has not set their password yet.');
+    const losesSuper = u.role === 'super_admin' && u.status === 'active' && ((patch.role && patch.role !== 'super_admin') || patch.status === 'deactivated');
+    if (losesSuper && list.filter((x) => x.role === 'super_admin' && x.status === 'active').length <= 1) throw conflict('At least one active super administrator must remain.');
+    Object.assign(u, patch.role ? { role: patch.role } : {}, patch.status ? { status: patch.status } : {});
+    saveStaff(list);
+    logPlatform('platform_user_changed', null, `Changed staff account ${u.email}: ${[patch.role && `role ${PLATFORM_ROLE_LABEL[patch.role]}`, patch.status && `status ${patch.status}`].filter(Boolean).join(', ')}. Reason: ${why}`);
+    savePlatform();
+    await mockDelay(null, 150);
+  },
+
+  /** Finance could not find the reported transfer: the invoice goes back to awaiting payment. */
+  async rejectPaymentReport(invoiceId: string, reason: string): Promise<void> {
+    requirePlatformPermission('platform:billing:manage');
+    const why = staffReason(reason);
+    const inv = platform().invoices.find((i) => i.id === invoiceId);
+    if (!inv) throw notFound('Invoice');
+    if (inv.status !== 'payment_reported') throw conflict('No reported payment is waiting on this invoice.');
+    inv.status = inv.paidMinor > 0 ? 'partially_paid' : inv.dueDate < nowIso().slice(0, 10) ? 'overdue' : 'issued';
+    audit(inv.organisationId, { entity: 'invoice', entityId: inv.id, action: 'payment_not_matched', summary: `CHENGETA could not match the reported payment ${inv.paymentReference ?? ''} for invoice ${inv.number}: ${why}` });
+    logPlatform('invoice_report_rejected', inv.organisationId, `Could not match reported payment on ${inv.number}: ${why}`);
+    savePlatform();
+    await mockDelay(null, 150);
   },
 
   async auditLog(): Promise<PlatformAuditEntry[]> {

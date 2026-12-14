@@ -1,4 +1,5 @@
 import { Suspense, useEffect } from 'react';
+import { EmailVerificationBanner } from '@/features/auth/EmailVerificationBanner';
 import { Outlet, useLocation } from 'react-router';
 import { ShellProvider, useShell } from '@/app/contexts/ShellContext';
 import { useEscapeKey } from '@/hooks/useEscapeKey';
@@ -59,6 +60,9 @@ function ShellLayout() {
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar />
         <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 px-4 pb-10 pt-5 focus:outline-none sm:px-6 xl:px-8">
+          <div className="mb-4 empty:hidden">
+            <EmailVerificationBanner />
+          </div>
           <Suspense fallback={<PageSkeleton />}>
             <ModuleGate>
               <Outlet />

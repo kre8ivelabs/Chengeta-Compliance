@@ -18,11 +18,12 @@ import { useAuth } from '@/app/contexts/AuthContext';
 import { useOrganisation } from '@/app/contexts/OrganisationContext';
 import { usePermission } from '@/hooks/usePermission';
 import { useTabParam } from '@/hooks/useTabParam';
-import { useCloseTicket, useCommentTicket, useCreateTicket, useKnowledgeBase, useTickets } from '@/hooks/useCommercialQueries';
+import { useCloseTicket, useReopenTicket, useCommentTicket, useCreateTicket, useKnowledgeBase, useTickets } from '@/hooks/useCommercialQueries';
 import { ApiError, errorMessage } from '@/services/api/errors';
 import { TICKET_CATEGORY_LABEL, TICKET_PRIORITY_LABEL, TICKET_PRIORITY_TONE, TICKET_STATUS_LABEL, TICKET_STATUS_TONE } from '@/constants/commercialLabels';
 import { ROUTES } from '@/constants/routes';
 import type { KnowledgeArticle, SupportTicket, TicketAttachment, TicketCategory, TicketPriority } from '@/types/commercial';
+import { TICKET_REOPEN_DAYS } from '@/types/commercial';
 import { formatDateTime } from '@/utils/format';
 
 const TABS = ['articles', 'tickets'] as const;
@@ -211,7 +212,9 @@ function NewTicketModal({ initial, onClose, onCreated }: { initial: { category: 
 function TicketModal({ t, onClose }: { t: SupportTicket; onClose: () => void }) {
   const comment = useCommentTicket();
   const close = useCloseTicket();
+  const reopen = useReopenTicket();
   const canWrite = usePermission('support:write');
+  const [reopenReason, setReopenReason] = useState('');
   const { notify } = useToast();
   const [text, setText] = useState('');
   const [files, setFiles] = useState<File[]>([]);
@@ -250,7 +253,28 @@ function TicketModal({ t, onClose }: { t: SupportTicket; onClose: () => void }) 
             </li>
           ))}
         </ol>
-        {t.status !== 'closed' && canWrite && (
+        {t.canReopen && canWrite && (
+          <div className="space-y-2 border-t border-line pt-3">
+            <FormField label="Not resolved? Reopen the ticket" hint={`Resolved tickets can be reopened for ${TICKET_REOPEN_DAYS} days. After that, open a new ticket and mention ${t.number}.`}>
+              {(ids) => <Textarea id={ids.id} aria-describedby={ids.describedBy} rows={2} value={reopenReason} onChange={(e) => setReopenReason(e.target.value)} placeholder="What is still not working?" />}
+            </FormField>
+            <Button
+              size="sm"
+              variant="secondary"
+              loading={reopen.isPending}
+              disabled={reopenReason.trim().length < 5}
+              onClick={() =>
+                void run(async () => {
+                  await reopen.mutateAsync({ ticketId: t.id, reason: reopenReason });
+                  setReopenReason('');
+                }, 'Ticket reopened')
+              }
+            >
+              Reopen ticket
+            </Button>
+          </div>
+        )}
+        {!['closed', 'resolved'].includes(t.status) && canWrite && (
           <div className="space-y-2 border-t border-line pt-3">
             <FormField label="Add a reply">{(ids) => <Textarea id={ids.id} rows={3} value={text} onChange={(e) => setText(e.target.value)} />}</FormField>
             <AttachmentPicker files={files} onChange={setFiles} />

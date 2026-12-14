@@ -10,6 +10,7 @@
  */
 import { isDemonstrationMode } from '@/config/env';
 import { apiClient } from '@/services/api/client';
+import { ApiError } from '@/services/api/errors';
 import type { ApiResponse } from '@/types/api';
 import { mockPaymentsService, mockSimulatorService } from '@/services/mock/payments.mock';
 import { mockCommercialAdminService } from '@/services/mock/commercialAdmin.mock';
@@ -70,22 +71,62 @@ const unavailable = async (): Promise<never> => {
 const httpSimulatorService: SimulatorService = { checkout: unavailable, complete: unavailable, replay: unavailable, forge: unavailable };
 
 export type CommercialAdminService = Svc<typeof mockCommercialAdminService>;
+/**
+ * Commercial administration features the API server does not provide yet.
+ * In API mode their buttons are hidden and a "not yet available" note is
+ * shown instead; nothing pretends to work.
+ */
+export const commercialAdminServerSupport = {
+  serviceFees: isDemonstrationMode,
+  invoiceIssuing: isDemonstrationMode,
+  creditNotes: isDemonstrationMode,
+  chengetaRefunds: isDemonstrationMode,
+  settlements: isDemonstrationMode,
+} as const;
+const notOnServer = (what: string) => async (): Promise<never> => {
+  throw new ApiError(501, { code: 'not_implemented', message: `${what} is not available in the live service yet.` });
+};
+
+type PricingResponse = { settings: { annualDiscountPercent: number; paymentTermsDays: number; pastDueGraceDays: number; manualPaymentInstructions: string | null } };
+const currentSettings = async () => (await data(apiClient.get<ApiResponse<PricingResponse>>('/platform/pricing'))).settings;
+
 const httpCommercialAdminService: CommercialAdminService = {
   view: () => data(apiClient.get('/platform/commercial')),
-  updatePlan: (code, input) => data(apiClient.put(`/platform/plans/${code}`, input)),
-  updateSettings: (input) => data(apiClient.put('/platform/commercial/settings', input)),
-  updateServiceFee: (code, input) => data(apiClient.put(`/platform/commercial/service-fees/${id(code)}`, input)),
-  setCustomTerms: (orgId, terms) => data(apiClient.put(`/platform/organisations/${id(orgId)}/terms`, { terms })),
-  setPaymentInstructions: (text) => data(apiClient.put('/platform/payment-instructions', { text })),
-  issueSubscriptionInvoice: (orgId) => data(apiClient.post(`/platform/organisations/${id(orgId)}/invoices`, { kind: 'subscription' })),
-  issueServiceInvoice: (orgId, feeCode, quantity, note) => data(apiClient.post(`/platform/organisations/${id(orgId)}/invoices`, { kind: 'service', feeCode, quantity, note })),
-  confirmBankTransfer: (iid, statementReference, amountMinor) => data(apiClient.post(`/platform/invoices/${id(iid)}/confirm-payment`, { statementReference, amountMinor })),
-  voidInvoice: (iid, reason) => data(apiClient.post(`/platform/invoices/${id(iid)}/void`, { reason })),
-  issueCreditNote: (iid, amountMinor, reason) => data(apiClient.post(`/platform/invoices/${id(iid)}/credit-notes`, { amountMinor, reason })),
-  completeChengetaRefund: (rid, bankReference) => data(apiClient.post(`/platform/refunds/${id(rid)}/complete`, { bankReference })),
+  updatePlan: async (code, input, reason) => {
+    await apiClient.put(`/platform/plans/${code}`, { ...input, reason });
+    return httpCommercialAdminService.view();
+  },
+  updateSettings: async (input, reason) => {
+    const s = await currentSettings();
+    await apiClient.put('/platform/commercial-settings', { ...s, ...input, reason });
+    return httpCommercialAdminService.view();
+  },
+  updateServiceFee: notOnServer('Service fees'),
+  setCustomTerms: async (orgId, terms, reason) => {
+    await apiClient.post(`/platform/organisations/${id(orgId)}/subscription`, { action: 'set_terms', terms, reason });
+    return httpCommercialAdminService.view();
+  },
+  setPaymentInstructions: async (text, reason) => {
+    const s = await currentSettings();
+    await apiClient.put('/platform/commercial-settings', { ...s, manualPaymentInstructions: text.trim() || null, reason });
+    return httpCommercialAdminService.view();
+  },
+  issueSubscriptionInvoice: notOnServer('Issuing invoices by hand'),
+  issueServiceInvoice: notOnServer('Service invoices'),
+  confirmBankTransfer: async (iid, statementReference, amountMinor, reason) =>
+    (await data(apiClient.post<ApiResponse<{ invoice: Awaited<ReturnType<CommercialAdminService['confirmBankTransfer']>> }>>(`/platform/invoices/${id(iid)}/confirm-payment`, { reference: statementReference, ...(amountMinor != null ? { amountMinor } : {}), method: 'bank_transfer', reason }))).invoice,
+  voidInvoice: async (iid, reason) => {
+    await apiClient.post(`/platform/invoices/${id(iid)}/void`, { reason });
+    const v = await httpCommercialAdminService.view();
+    const inv = v.invoices.find((x) => x.id === iid);
+    if (!inv) throw new ApiError(404, { code: 'not_found', message: 'Invoice was not found.' });
+    return inv;
+  },
+  issueCreditNote: notOnServer('Credit notes'),
+  completeChengetaRefund: notOnServer('CHENGETA refunds'),
   payments: () => data(apiClient.get('/platform/payments')),
   updateProvider: (pid, input) => data(apiClient.put(`/platform/payment-providers/${id(pid)}`, input)),
-  recordSettlement: (input) => data(apiClient.post('/platform/settlements', input)),
+  recordSettlement: notOnServer('Provider settlements'),
 };
 
 export const paymentsService = isDemonstrationMode ? mockPaymentsService : httpPaymentsService;

@@ -8,8 +8,10 @@ import {
   supportService,
   userAdminService,
   type AuditQuery,
+  type TicketPatch,
 } from '@/services/commercialService';
-import type { BillingPeriod, ImportKind, Invitation, NewTicketInput, PlanCode, AccountStatus, SupportAccessScope, TicketAttachment, TicketStatus } from '@/types/commercial';
+import type { PlatformPermission, PlatformStaffRole } from '@/domain/platformPermissions';
+import type { BillingPeriod, ImportColumnMapping, ImportKind, Invitation, NewTicketInput, PlanCode, AccountStatus, SupportAccessScope, TicketAttachment } from '@/types/commercial';
 import type { OrganisationRole } from '@/types/auth';
 import { useInvalidateFleet, useOrgId } from './useFleetQueries';
 
@@ -43,10 +45,16 @@ export function useOnboarding() {
   return useQuery({ queryKey: ['onboarding', org], queryFn: () => onboardingService.get(org), enabled: !!org });
 }
 export const useMarkOnboardingStep = () => useOrgMutation((org, a: { step: number; outcome: 'done' | 'skipped' }) => onboardingService.mark(org, a.step, a.outcome));
-export const useFleetImport = () => useOrgMutation((org, a: { kind: ImportKind; csv: string; dryRun: boolean }) => onboardingService.importFleet(org, a.kind, a.csv, a.dryRun));
+export const useFleetImport = () =>
+  useOrgMutation((org, a: { kind: ImportKind; csv: string; dryRun: boolean; fileName?: string; mapping?: ImportColumnMapping | null }) => onboardingService.importFleet(org, a.kind, a.csv, a.dryRun, { fileName: a.fileName, mapping: a.mapping }));
+export function useImportHistory(kind: ImportKind) {
+  const org = useOrgId();
+  return useQuery({ queryKey: ['imports', org, kind], queryFn: () => onboardingService.imports(org, kind), enabled: !!org });
+}
 
 // ---- Users and audit ----
 export const useInviteUsers = () => useOrgMutation((org, invitations: Invitation[]) => userAdminService.invite(org, invitations));
+export const useRenewInvitation = () => useOrgMutation((org, memberId: string) => userAdminService.renewInvitation(org, memberId));
 export const useChangeRole = () => useOrgMutation((org, a: { memberId: string; role: OrganisationRole }) => userAdminService.changeRole(org, a.memberId, a.role));
 export const useSetMemberStatus = () => useOrgMutation((org, a: { memberId: string; status: 'active' | 'deactivated' }) => userAdminService.setStatus(org, a.memberId, a.status));
 export function useAuditLog(q: AuditQuery, enabled = true) {
@@ -65,6 +73,7 @@ export function useTickets() {
 export const useCreateTicket = () => useOrgMutation((org, input: NewTicketInput) => supportService.create(org, input));
 export const useCommentTicket = () => useOrgMutation((org, a: { ticketId: string; text: string; attachments: TicketAttachment[] }) => supportService.comment(org, a.ticketId, a.text, a.attachments));
 export const useCloseTicket = () => useOrgMutation((org, ticketId: string) => supportService.close(org, ticketId));
+export const useReopenTicket = () => useOrgMutation((org, a: { ticketId: string; reason: string }) => supportService.reopen(org, a.ticketId, a.reason));
 
 export function useSupportAccess(enabled: boolean) {
   const org = useOrgId();
@@ -97,6 +106,23 @@ export function usePlatformAudit() {
   return useQuery({ queryKey: ['platform', 'audit'], queryFn: () => platformService.auditLog() });
 }
 export const useSetAccountStatus = () => usePlatformMutation((a: { orgId: string; status: AccountStatus; reason: string }) => platformService.setAccountStatus(a.orgId, a.status, a.reason));
-export const useUpdateTicket = () => usePlatformMutation((a: { ticketId: string; patch: { status?: TicketStatus; assignee?: string | null; resolution?: string } }) => platformService.updateTicket(a.ticketId, a.patch));
-export const useReplyTicket = () => usePlatformMutation((a: { ticketId: string; text: string; awaitCustomer: boolean }) => platformService.replyToTicket(a.ticketId, a.text, a.awaitCustomer));
+export const useUpdateTicket = () => usePlatformMutation((a: { ticketId: string; patch: TicketPatch }) => platformService.updateTicket(a.ticketId, a.patch));
+export const useReplyTicket = () => usePlatformMutation((a: { ticketId: string; text: string; awaitCustomer: boolean; internal?: boolean }) => platformService.replyToTicket(a.ticketId, a.text, a.awaitCustomer, a.internal ?? false));
+export function usePlatformMe() {
+  return useQuery({ queryKey: ['platform', 'me'], queryFn: () => platformService.me(), staleTime: 60_000 });
+}
+/** Whether the signed-in staff member's role allows something. Display only: the API decides. */
+export function usePlatformCan() {
+  const me = usePlatformMe();
+  return (permission: PlatformPermission) => !!me.data?.permissions.includes(permission);
+}
+export function usePlatformStaff(enabled = true) {
+  return useQuery({ queryKey: ['platform', 'staff'], queryFn: () => platformService.staff(), enabled });
+}
+export function usePlatformUsers() {
+  return useQuery({ queryKey: ['platform', 'users'], queryFn: () => platformService.users() });
+}
+export const useCreateStaff = () => usePlatformMutation((a: { email: string; firstName: string; lastName: string; role: PlatformStaffRole; reason: string }) => platformService.createUser(a));
+export const useUpdateStaff = () => usePlatformMutation((a: { id: string; patch: { role?: PlatformStaffRole; status?: 'active' | 'deactivated' }; reason: string }) => platformService.updateUser(a.id, a.patch, a.reason));
+export const useRejectPaymentReport = () => usePlatformMutation((a: { invoiceId: string; reason: string }) => platformService.rejectPaymentReport(a.invoiceId, a.reason));
 export const useRequestAccess = () => usePlatformMutation((a: { orgId: string; reason: string }) => platformService.requestAccess(a.orgId, a.reason));

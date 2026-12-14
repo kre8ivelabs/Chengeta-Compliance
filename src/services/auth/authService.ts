@@ -24,6 +24,8 @@ export interface AuthService {
   getInvitation(token: string): Promise<InvitationDetails>;
   acceptInvitation(payload: AcceptInvitationPayload): Promise<void>;
   activateAccount(token: string): Promise<void>;
+  /** Sends a new email-confirmation link. `link` is returned only by development servers with no email provider. */
+  resendVerification(): Promise<{ emailSent: boolean; link: string | null }>;
 }
 
 const httpAuthService: AuthService = {
@@ -54,6 +56,9 @@ const httpAuthService: AuthService = {
   },
   async activateAccount(token) {
     await apiClient.post('/auth/activate', { token });
+  },
+  async resendVerification() {
+    return (await apiClient.post<ApiResponse<{ emailSent: boolean; link: string | null }>>('/auth/verification')).data;
   },
 };
 

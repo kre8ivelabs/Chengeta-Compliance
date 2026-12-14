@@ -192,4 +192,20 @@ describe('invoices', () => {
     expect((await finance.post(`/platform/invoices/${inv.id}/void`, { reason: 'Customer chose another plan.' })).status).toBe(204);
     expect((await admin.get('/billing')).body.data.invoices[0].status).toBe('void');
   });
+
+  it('confirms the full balance when no amount is given, and serves the admin view only to finance and pricing staff', async () => {
+    const { admin, orgId } = await trialOrg();
+    const inv = (await admin.post('/billing/activate', {})).body.data.invoices[0];
+    const ok = await finance.post(`/platform/invoices/${inv.id}/confirm-payment`, { reference: `BANK-${randomUUID().slice(0, 8)}`, reason: 'Matched on the bank statement today.' });
+    expect(ok.status).toBe(200);
+    expect(ok.body.data.invoice.status).toBe('paid');
+    expect(ok.body.data.activated).toBe(true);
+    const view = await finance.get('/platform/commercial');
+    expect(view.status).toBe(200);
+    expect(view.body.data.plans.length).toBeGreaterThan(0);
+    expect(view.body.data.customTerms.some((c: { organisationId: string }) => c.organisationId === orgId)).toBe(true);
+    const support = await signIn(app, await createPlatformAdmin(db, 'support_officer'));
+    expect((await support.get('/platform/commercial')).status).toBe(403);
+    expect((await admin.get('/platform/commercial')).status).toBe(403);
+  });
 });

@@ -103,6 +103,8 @@ export interface PricingChange {
   subject: string;
   version: number;
   changes: { field: string; from: string; to: string }[];
+  /** Why the change was made (recorded since Phase 7). */
+  reason?: string;
 }
 
 /** Terms agreed with one customer (Enterprise, or a negotiated discount). */
@@ -150,7 +152,15 @@ export type SubscriptionEventType =
   | 'cancellation_withdrawn'
   | 'suspended'
   | 'reactivated'
-  | 'terms_changed';
+  | 'terms_changed'
+  | 'invoice_issued'
+  | 'payment_confirmed'
+  | 'past_due'
+  | 'expired'
+  | 'cancelled'
+  | 'modules_changed'
+  | 'trial_extended'
+  | 'plan_changed';
 
 export interface SubscriptionEvent {
   id: string;

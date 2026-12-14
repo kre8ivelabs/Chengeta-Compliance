@@ -13,18 +13,34 @@ import { Select } from '@/components/forms/Select';
 import { Textarea } from '@/components/forms/Textarea';
 import { Checkbox } from '@/components/forms/Checkbox';
 import { useToast } from '@/components/feedback/ToastProvider';
-import { usePlatformAccess, usePlatformAudit, usePlatformOverview, usePlatformTickets, useReplyTicket, useRequestAccess, useSetAccountStatus, useUpdateTicket } from '@/hooks/useCommercialQueries';
+import { useCreateStaff, usePlatformAccess, usePlatformAudit, usePlatformCan, usePlatformMe, usePlatformOverview, usePlatformStaff, usePlatformTickets, usePlatformUsers, useUpdateStaff, useReplyTicket, useRequestAccess, useSetAccountStatus, useUpdateTicket } from '@/hooks/useCommercialQueries';
+import type { StaffAccount, TicketPatch } from '@/services/commercialService';
+import { PLATFORM_ROLES, PLATFORM_ROLE_LABEL, type PlatformPermission, type PlatformStaffRole } from '@/domain/platformPermissions';
+import { Input } from '@/components/forms/Input';
 import { useTabParam } from '@/hooks/useTabParam';
 import { errorMessage } from '@/services/api/errors';
 import { ACCOUNT_STATUS_LABEL, SUBSCRIPTION_STATUS_LABEL, SUBSCRIPTION_STATUS_TONE, TICKET_CATEGORY_LABEL, TICKET_PRIORITY_LABEL, TICKET_PRIORITY_TONE, TICKET_STATUS_LABEL } from '@/constants/commercialLabels';
 import { MODULE_LABEL } from '@/domain/entitlements';
-import type { PlatformOrganisationRow, SupportTicket, TicketStatus } from '@/types/commercial';
+import type { PlatformOrganisationRow, SupportTicket, TicketPriority, TicketStatus } from '@/types/commercial';
 import { formatDate, formatDateTime } from '@/utils/format';
 import { SimpleTable } from '@/features/payments/parts';
 import { PricingAdmin } from './PricingAdmin';
 import { PlatformInvoices, PlatformPayments } from './PlatformBilling';
 
-const TABS = ['organisations', 'pricing', 'invoices', 'payments', 'support', 'access', 'health', 'audit'] as const;
+const TABS = ['organisations', 'pricing', 'invoices', 'payments', 'support', 'access', 'users', 'health', 'audit'] as const;
+type Tab = (typeof TABS)[number];
+/** Which platform permission shows each tab. Display only: the API enforces the same permissions. */
+const TAB_PERMISSION: Record<Tab, PlatformPermission> = {
+  organisations: 'platform:organisations:read',
+  pricing: 'platform:pricing:manage',
+  invoices: 'platform:billing:read',
+  payments: 'platform:integrations:manage',
+  support: 'platform:support:read',
+  access: 'platform:support_access:request',
+  users: 'platform:users:manage',
+  health: 'platform:health:read',
+  audit: 'platform:audit:read',
+};
 const HEALTH_TONE = { ok: 'success', degraded: 'warning', not_configured: 'neutral', demonstration: 'warning' } as const;
 
 function Organisations() {
@@ -192,11 +208,18 @@ function SupportQueue() {
 function TicketModal({ t, onClose }: { t: SupportTicket; onClose: () => void }) {
   const update = useUpdateTicket();
   const reply = useReplyTicket();
+  const can = usePlatformCan();
+  const manage = can('platform:support:manage');
+  const staff = usePlatformStaff(manage);
   const { notify } = useToast();
   const [text, setText] = useState('');
+  const [internal, setInternal] = useState(false);
   const [wait, setWait] = useState(true);
   const [status, setStatus] = useState<TicketStatus>(t.status);
+  const [priority, setPriority] = useState<TicketPriority>(t.priority);
+  const [assigneeId, setAssigneeId] = useState(t.assigneeId ?? '');
   const [resolution, setResolution] = useState(t.resolution ?? '');
+  const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
   const run = async (fn: () => Promise<unknown>, title: string) => {
     setError(null);
@@ -207,43 +230,92 @@ function TicketModal({ t, onClose }: { t: SupportTicket; onClose: () => void }) 
       setError(errorMessage(e));
     }
   };
+  const save = () => {
+    const patch: TicketPatch = {};
+    if (status !== t.status) patch.status = status;
+    if (priority !== t.priority) patch.priority = priority;
+    if ((assigneeId || null) !== (t.assigneeId ?? null)) patch.assigneeId = assigneeId || null;
+    if (status === 'resolved') patch.resolution = resolution;
+    if (status === 'escalated') patch.note = note;
+    return update.mutateAsync({ ticketId: t.id, patch });
+  };
+  const supportStaff = (staff.data ?? []).filter((x) => x.role === 'super_admin' || x.role === 'support_officer');
   return (
     <Modal open onClose={onClose} size="lg" title={`${t.number} — ${t.subject}`} description={`${t.organisationName} · ${TICKET_CATEGORY_LABEL[t.category]} · raised by ${t.createdBy} on ${formatDateTime(t.createdAt)}`}>
       <div className="space-y-4 text-sm">
-        <ol className="max-h-64 space-y-2 overflow-y-auto">
+        <dl className="grid gap-2 text-xs text-ink-secondary sm:grid-cols-3">
+          <div>
+            <dt className="text-ink-muted">First response</dt>
+            <dd>{t.firstResponseAt ? formatDateTime(t.firstResponseAt) : 'Not yet'}</dd>
+          </div>
+          <div>
+            <dt className="text-ink-muted">Escalated</dt>
+            <dd>{t.escalatedAt ? formatDateTime(t.escalatedAt) : '—'}</dd>
+          </div>
+          <div>
+            <dt className="text-ink-muted">Resolved</dt>
+            <dd>{t.resolvedAt ? formatDateTime(t.resolvedAt) : '—'}</dd>
+          </div>
+        </dl>
+        <ol className="max-h-64 space-y-2 overflow-y-auto" aria-label="Conversation">
           {t.comments.map((c) => (
-            <li key={c.id} className={`rounded-md border px-3 py-2 ${c.side === 'support' ? 'border-brand-200 bg-brand-light' : 'border-line'}`}>
+            <li key={c.id} className={`rounded-md border px-3 py-2 ${c.internal ? 'border-warning bg-warning-soft' : c.side === 'support' ? 'border-brand-200 bg-brand-light' : 'border-line'}`}>
               <p className="text-xs text-ink-muted">
-                {c.author} · {formatDateTime(c.at)}
+                {c.author} · {formatDateTime(c.at)} {c.internal && <Badge tone="warning">Internal note — not visible to the customer</Badge>}
               </p>
               <p className="whitespace-pre-line text-ink">{c.text}</p>
               {c.attachments.length > 0 && <p className="mt-1 text-xs text-ink-secondary">{c.attachments.length} attachment(s): {c.attachments.map((a) => a.name).join(', ')}</p>}
             </li>
           ))}
         </ol>
-        {t.status !== 'closed' && (
+        {manage && t.status !== 'closed' && (
           <div className="space-y-2">
-            <FormField label="Reply to the customer">{(ids) => <Textarea id={ids.id} rows={3} value={text} onChange={(e) => setText(e.target.value)} />}</FormField>
+            <FormField label={internal ? 'Internal note (CHENGETA staff only)' : 'Reply to the customer'}>{(ids) => <Textarea id={ids.id} rows={3} value={text} onChange={(e) => setText(e.target.value)} />}</FormField>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <Checkbox label="Wait for the customer’s reply" checked={wait} onChange={(e) => setWait(e.target.checked)} />
-              <Button size="sm" loading={reply.isPending} onClick={() => void run(async () => { await reply.mutateAsync({ ticketId: t.id, text, awaitCustomer: wait }); setText(''); }, 'Reply sent')}>
-                Send reply
+              <div className="flex flex-wrap gap-4">
+                <Checkbox label="Internal note" checked={internal} onChange={(e) => setInternal(e.target.checked)} />
+                {!internal && <Checkbox label="Wait for the customer’s reply" checked={wait} onChange={(e) => setWait(e.target.checked)} />}
+              </div>
+              <Button size="sm" loading={reply.isPending} onClick={() => void run(async () => { await reply.mutateAsync({ ticketId: t.id, text, awaitCustomer: !internal && wait, internal }); setText(''); }, internal ? 'Internal note added' : 'Reply sent')}>
+                {internal ? 'Add note' : 'Send reply'}
               </Button>
             </div>
           </div>
         )}
-        <div className="grid gap-3 border-t border-line pt-3 sm:grid-cols-3">
-          <FormField label="Status">{(ids) => <Select id={ids.id} value={status} onChange={(e) => setStatus(e.target.value as TicketStatus)} options={Object.entries(TICKET_STATUS_LABEL).map(([value, label]) => ({ value, label }))} />}</FormField>
-          <FormField label="Resolution" className="sm:col-span-2">{(ids) => <Textarea id={ids.id} rows={2} value={resolution} onChange={(e) => setResolution(e.target.value)} />}</FormField>
-          <div className="flex gap-2 sm:col-span-3">
-            <Button size="sm" variant="secondary" loading={update.isPending} onClick={() => void run(() => update.mutateAsync({ ticketId: t.id, patch: { status, resolution } }), 'Ticket updated')}>
-              Update status
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => void run(() => update.mutateAsync({ ticketId: t.id, patch: { assignee: 'Me' } }), 'Assigned')}>
-              Assign to me
-            </Button>
+        {manage && (
+          <div className="grid gap-3 border-t border-line pt-3 sm:grid-cols-3">
+            <FormField label="Status">{(ids) => <Select id={ids.id} value={status} onChange={(e) => setStatus(e.target.value as TicketStatus)} options={Object.entries(TICKET_STATUS_LABEL).map(([value, label]) => ({ value, label }))} />}</FormField>
+            <FormField label="Priority">{(ids) => <Select id={ids.id} value={priority} onChange={(e) => setPriority(e.target.value as TicketPriority)} options={Object.entries(TICKET_PRIORITY_LABEL).map(([value, label]) => ({ value, label }))} />}</FormField>
+            <FormField label="Assigned to">
+              {(ids) => <Select id={ids.id} value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)} options={[{ value: '', label: 'Unassigned' }, ...supportStaff.map((x) => ({ value: x.id, label: x.name }))]} />}
+            </FormField>
+            {status === 'resolved' && (
+              <FormField label="Resolution (shown to the customer)" required className="sm:col-span-3">
+                {(ids) => <Textarea id={ids.id} rows={2} value={resolution} onChange={(e) => setResolution(e.target.value)} />}
+              </FormField>
+            )}
+            {status === 'escalated' && status !== t.status && (
+              <FormField label="Why it is escalated (internal)" required className="sm:col-span-3">
+                {(ids) => <Textarea id={ids.id} rows={2} value={note} onChange={(e) => setNote(e.target.value)} />}
+              </FormField>
+            )}
+            <div className="sm:col-span-3">
+              <Button size="sm" variant="secondary" loading={update.isPending} onClick={() => void run(save, 'Ticket updated')}>
+                Save changes
+              </Button>
+            </div>
           </div>
-        </div>
+        )}
+        <details className="border-t border-line pt-3">
+          <summary className="cursor-pointer text-xs font-medium text-ink-secondary">History ({t.history.length})</summary>
+          <ul className="mt-2 space-y-1 text-xs text-ink-secondary">
+            {t.history.map((h) => (
+              <li key={h.id}>
+                {formatDateTime(h.at)} · {h.actor} · {h.summary}
+              </li>
+            ))}
+          </ul>
+        </details>
         {error && (
           <p role="alert" className="font-medium text-danger-text">
             {error}
@@ -370,35 +442,160 @@ function Audit() {
   );
 }
 
+function StaffAccounts() {
+  const users = usePlatformUsers();
+  const [editing, setEditing] = useState<StaffAccount | 'new' | null>(null);
+  if (users.isError) return <ErrorState message={errorMessage(users.error)} onRetry={() => void users.refetch()} />;
+  if (!users.data) return <PageSkeleton />;
+  return (
+    <Card>
+      <CardHeader
+        title="CHENGETA staff accounts"
+        subtitle="Platform roles never open a customer workspace. Customer records need a customer-approved, time-limited support grant."
+        actions={
+          <Button size="sm" onClick={() => setEditing('new')}>
+            Add staff member
+          </Button>
+        }
+      />
+      <CardBody className="p-0">
+        <SimpleTable caption="Staff accounts" headers={['Name', 'Email', 'Role', 'Status', { label: 'Actions', srOnly: true }]}>
+          {users.data.map((u) => (
+            <tr key={u.id}>
+              <td className="px-3 py-2.5 font-medium text-ink">{u.name}</td>
+              <td className="px-3 py-2.5 text-ink-secondary">{u.email}</td>
+              <td className="px-3 py-2.5 text-ink-secondary">{u.roleLabel}</td>
+              <td className="px-3 py-2.5">
+                <Badge tone={u.status === 'active' ? 'success' : u.status === 'invited' ? 'warning' : 'neutral'}>{u.status === 'invited' ? 'Password not set' : u.status === 'active' ? 'Active' : 'Deactivated'}</Badge>
+              </td>
+              <td className="px-3 py-2.5 text-right">
+                <Button size="sm" variant="ghost" onClick={() => setEditing(u)}>
+                  Change
+                </Button>
+              </td>
+            </tr>
+          ))}
+        </SimpleTable>
+      </CardBody>
+      {editing && <StaffModal user={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
+    </Card>
+  );
+}
+
+function StaffModal({ user, onClose }: { user: StaffAccount | null; onClose: () => void }) {
+  const create = useCreateStaff();
+  const update = useUpdateStaff();
+  const { notify } = useToast();
+  const [f, setF] = useState({ email: '', firstName: '', lastName: '' });
+  const [role, setRole] = useState<PlatformStaffRole>(user?.role ?? 'support_officer');
+  const [status, setStatus] = useState<'active' | 'deactivated'>(user?.status === 'deactivated' ? 'deactivated' : 'active');
+  const [reason, setReason] = useState('');
+  const [link, setLink] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const save = async () => {
+    setError(null);
+    try {
+      if (!user) {
+        const out = await create.mutateAsync({ ...f, role, reason });
+        notify({ tone: 'success', title: 'Staff account created', description: 'No email was sent. Give the person the one-time link to set their password.' });
+        if (out.setPasswordUrl) return setLink(out.setPasswordUrl);
+      } else {
+        const patch: { role?: PlatformStaffRole; status?: 'active' | 'deactivated' } = {};
+        if (role !== user.role) patch.role = role;
+        if (user.status !== 'invited' && status !== user.status) patch.status = status;
+        await update.mutateAsync({ id: user.id, patch, reason });
+        notify({ tone: 'success', title: 'Staff account updated' });
+      }
+      onClose();
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  };
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      size="md"
+      title={user ? `Change ${user.name}` : 'Add a CHENGETA staff member'}
+      footer={
+        link ? (
+          <Button onClick={onClose}>Done</Button>
+        ) : (
+          <>
+            <Button variant="secondary" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button loading={create.isPending || update.isPending} onClick={() => void save()}>
+              {user ? 'Save' : 'Create account'}
+            </Button>
+          </>
+        )
+      }
+    >
+      {link ? (
+        <div className="space-y-2 text-sm">
+          <p>Send this one-time link to the person over a trusted channel. It expires in 3 days.</p>
+          <code className="block break-all rounded-md border border-line bg-brand-light p-2 text-xs">{link}</code>
+        </div>
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-2">
+          {!user && (
+            <>
+              <FormField label="First name" required>{(ids) => <Input id={ids.id} value={f.firstName} onChange={(e) => setF({ ...f, firstName: e.target.value })} />}</FormField>
+              <FormField label="Last name" required>{(ids) => <Input id={ids.id} value={f.lastName} onChange={(e) => setF({ ...f, lastName: e.target.value })} />}</FormField>
+              <FormField label="Work email" required className="sm:col-span-2">{(ids) => <Input id={ids.id} type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />}</FormField>
+            </>
+          )}
+          <FormField label="Platform role" required>
+            {(ids) => <Select id={ids.id} value={role} onChange={(e) => setRole(e.target.value as PlatformStaffRole)} options={PLATFORM_ROLES.map((r) => ({ value: r, label: PLATFORM_ROLE_LABEL[r] }))} />}
+          </FormField>
+          {user && user.status !== 'invited' && (
+            <FormField label="Status">
+              {(ids) => <Select id={ids.id} value={status} onChange={(e) => setStatus(e.target.value as 'active' | 'deactivated')} options={[{ value: 'active', label: 'Active' }, { value: 'deactivated', label: 'Deactivated (signs out everywhere)' }]} />}
+            </FormField>
+          )}
+          <FormField label="Reason" required hint="Kept in the platform audit log." className="sm:col-span-2" error={error ?? undefined}>
+            {(ids) => <Input id={ids.id} aria-describedby={ids.describedBy} invalid={ids.invalid} value={reason} onChange={(e) => setReason(e.target.value)} />}
+          </FormField>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
 export default function PlatformPage() {
+  const me = usePlatformMe();
   const [tab, setTab] = useTabParam(TABS, 'organisations');
+  const items = (
+    [
+      { value: 'organisations', label: 'Organisations' },
+      { value: 'pricing', label: 'Plans & pricing' },
+      { value: 'invoices', label: 'Invoices' },
+      { value: 'payments', label: 'Payments & settlements' },
+      { value: 'support', label: 'Support queue' },
+      { value: 'access', label: 'Support access' },
+      { value: 'users', label: 'Staff' },
+      { value: 'health', label: 'Health' },
+      { value: 'audit', label: 'Audit' },
+    ] as { value: Tab; label: string }[]
+  ).filter((t) => me.data?.permissions.includes(TAB_PERMISSION[t.value]));
+  if (me.isError) return <ErrorState message={errorMessage(me.error)} onRetry={() => void me.refetch()} />;
+  if (!me.data) return <PageSkeleton />;
+  const current = items.some((i) => i.value === tab) ? tab : (items[0]?.value ?? 'organisations');
   return (
     <div className="space-y-6">
-      <PageHeader title="Platform administration" description="CHENGETA staff only: customers, pricing, CHENGETA billing, payment providers, support and platform audit." />
-      <Tabs
-        label="Platform sections"
-        value={tab}
-        onChange={setTab}
-        items={[
-          { value: 'organisations', label: 'Organisations' },
-          { value: 'pricing', label: 'Plans & pricing' },
-          { value: 'invoices', label: 'Invoices' },
-          { value: 'payments', label: 'Payments & settlements' },
-          { value: 'support', label: 'Support queue' },
-          { value: 'access', label: 'Support access' },
-          { value: 'health', label: 'Health' },
-          { value: 'audit', label: 'Audit' },
-        ]}
-      />
-      <div id={`${tab}-panel`} role="tabpanel">
-        {tab === 'organisations' && <Organisations />}
-        {tab === 'pricing' && <PricingAdmin />}
-        {tab === 'invoices' && <PlatformInvoices />}
-        {tab === 'payments' && <PlatformPayments />}
-        {tab === 'support' && <SupportQueue />}
-        {tab === 'access' && <SupportAccess />}
-        {tab === 'health' && <Health />}
-        {tab === 'audit' && <Audit />}
+      <PageHeader title="Platform administration" description={`CHENGETA staff only. Signed in as ${me.data.label}.`} />
+      <Tabs label="Platform sections" value={current} onChange={setTab} items={items} />
+      <div id={`${current}-panel`} role="tabpanel">
+        {current === 'organisations' && <Organisations />}
+        {current === 'pricing' && <PricingAdmin />}
+        {current === 'invoices' && <PlatformInvoices />}
+        {current === 'payments' && <PlatformPayments />}
+        {current === 'support' && <SupportQueue />}
+        {current === 'access' && <SupportAccess />}
+        {current === 'users' && <StaffAccounts />}
+        {current === 'health' && <Health />}
+        {current === 'audit' && <Audit />}
       </div>
     </div>
   );

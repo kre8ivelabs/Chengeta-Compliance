@@ -16,6 +16,7 @@ import { errorMessage } from '@/services/api/errors';
 import { ALL_MODULES, MODULE_LABEL, annualPrice, formatPlanPrice } from '@/domain/entitlements';
 import type { CommercialSettings, CustomTerms, PlanConfig, ServiceFee } from '@/types/commercial';
 import type { CommercialAdminView } from '@/services/paymentsService';
+import { commercialAdminServerSupport } from '@/services/paymentsService';
 import { formatDateTime } from '@/utils/format';
 import { SimpleTable, money, parseAmount } from '@/features/payments/parts';
 
@@ -96,7 +97,13 @@ export function PricingAdmin() {
         </Card>
       </div>
 
-      <ServiceFees fees={v.settings.serviceFees} />
+      {commercialAdminServerSupport.serviceFees ? (
+        <ServiceFees fees={v.settings.serviceFees} />
+      ) : (
+        <Card>
+          <CardHeader title="Onboarding and service fees" subtitle="Not yet available in the live service. Service work is quoted and invoiced outside the platform until it is." />
+        </Card>
+      )}
 
       <Card>
         <CardHeader title="Pricing change history" subtitle="Every change to plans, discounts and service fees. Kept permanently." />
@@ -148,6 +155,7 @@ function PlanModal({ plan, discount, onClose }: { plan: PlanConfig; discount: nu
     modules: plan.modules,
     active: plan.active,
   });
+  const [reason, setReason] = useState('');
   const [errors, setErrors] = useState<Record<string, string[]>>({});
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   const monthly = readAmount(f.monthly);
@@ -170,6 +178,7 @@ function PlanModal({ plan, discount, onClose }: { plan: PlanConfig; discount: nu
           trialDays: Number(f.trialDays),
           active: f.active,
         },
+        reason,
       });
       notify({ tone: 'success', title: `${f.name} saved`, description: 'Applies to invoices issued from now on.' });
       onClose();
@@ -235,6 +244,9 @@ function PlanModal({ plan, discount, onClose }: { plan: PlanConfig; discount: nu
         <div className="flex items-end">
           <Checkbox label="Available for new sign-ups" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} />
         </div>
+        <FormField label="Reason for the change" required hint="Kept in the pricing history and the platform audit log." error={err('reason')} className="sm:col-span-3">
+          {(ids) => <Input id={ids.id} aria-describedby={ids.describedBy} invalid={ids.invalid} value={reason} onChange={(e) => setReason(e.target.value)} />}
+        </FormField>
       </div>
       {errors.form && (
         <p role="alert" className="mt-3 text-sm font-medium text-danger-text">
@@ -251,6 +263,7 @@ function SettingsForm({ settings }: { settings: CommercialSettings }) {
   const { notify } = useToast();
   const [discount, setDiscount] = useState(String(settings.annualDiscountPercent));
   const [terms, setTerms] = useState(String(settings.paymentTermsDays));
+  const [reason, setReason] = useState('');
   return (
     <Card>
       <CardHeader title="Commercial settings" subtitle={`Version ${settings.version} · last changed by ${settings.updatedBy}`} />
@@ -258,14 +271,20 @@ function SettingsForm({ settings }: { settings: CommercialSettings }) {
         <div className="grid gap-3 sm:grid-cols-2">
           <FormField label="Annual billing discount (%)">{(ids) => <Input id={ids.id} inputMode="decimal" value={discount} onChange={(e) => setDiscount(e.target.value)} />}</FormField>
           <FormField label="Payment terms (days)">{(ids) => <Input id={ids.id} type="number" min={0} max={90} value={terms} onChange={(e) => setTerms(e.target.value)} />}</FormField>
+          <FormField label="Reason for the change" required hint="Kept in the pricing history." className="sm:col-span-2">
+            {(ids) => <Input id={ids.id} aria-describedby={ids.describedBy} value={reason} onChange={(e) => setReason(e.target.value)} />}
+          </FormField>
         </div>
         <Button
           size="sm"
           loading={update.isPending}
           onClick={() =>
             update
-              .mutateAsync({ annualDiscountPercent: Number(discount), paymentTermsDays: Number(terms) })
-              .then(() => notify({ tone: 'success', title: 'Commercial settings saved' }))
+              .mutateAsync({ annualDiscountPercent: Number(discount), paymentTermsDays: Number(terms), reason })
+              .then(() => {
+                setReason('');
+                notify({ tone: 'success', title: 'Commercial settings saved' });
+              })
               .catch(fail)
           }
         >
@@ -310,10 +329,11 @@ function FeeModal({ fee, onClose }: { fee: ServiceFee; onClose: () => void }) {
   const [amount, setAmount] = useState(optAmount(fee.amountMinor));
   const [unit, setUnit] = useState(fee.unit);
   const [active, setActive] = useState(fee.active);
+  const [reason, setReason] = useState('');
   const [error, setError] = useState<string | null>(null);
   const save = async () => {
     try {
-      await update.mutateAsync({ code: fee.code, input: { name, amountMinor: readAmount(amount), unit, active } });
+      await update.mutateAsync({ code: fee.code, input: { name, amountMinor: readAmount(amount), unit, active }, reason });
       notify({ tone: 'success', title: 'Service fee saved' });
       onClose();
     } catch (e) {
@@ -356,6 +376,7 @@ function FeeModal({ fee, onClose }: { fee: ServiceFee; onClose: () => void }) {
           )}
         </FormField>
         <Checkbox label="Offered to customers" checked={active} onChange={(e) => setActive(e.target.checked)} />
+        <FormField label="Reason for the change" required>{(ids) => <Input id={ids.id} value={reason} onChange={(e) => setReason(e.target.value)} />}</FormField>
         {error && (
           <p role="alert" className="text-sm font-medium text-danger-text">
             {error}
@@ -379,6 +400,7 @@ function TermsModal({ row, onClose }: { row: CommercialAdminView['customTerms'][
     extra: optAmount(t.additionalVehicleMinor ?? null),
     discount: String(t.discountPercent ?? 0),
   });
+  const [reason, setReason] = useState('');
   const [errors, setErrors] = useState<Record<string, string[]>>({});
   const ch = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   const save = async (remove: boolean) => {
@@ -397,6 +419,7 @@ function TermsModal({ row, onClose }: { row: CommercialAdminView['customTerms'][
               additionalVehicleMinor: readAmount(f.extra),
               discountPercent: Number(f.discount),
             },
+        reason,
       });
       notify({ tone: 'success', title: remove ? 'Agreement removed' : 'Agreement recorded', description: 'Applies from the next invoice.' });
       onClose();
@@ -438,6 +461,9 @@ function TermsModal({ row, onClose }: { row: CommercialAdminView['customTerms'][
         <FormField label="Included users" error={err('includedUsers')}>{(ids) => <Input id={ids.id} type="number" value={f.users} onChange={ch('users')} />}</FormField>
         <FormField label="Extra vehicle per month" error={err('additionalVehicleMinor')}>{(ids) => <Input id={ids.id} inputMode="decimal" value={f.extra} onChange={ch('extra')} />}</FormField>
         <FormField label="Discount (%)" error={err('discountPercent')}>{(ids) => <Input id={ids.id} inputMode="decimal" value={f.discount} onChange={ch('discount')} />}</FormField>
+        <FormField label="Reason for the change" required hint="Kept in the pricing history and the platform audit log." error={err('reason')} className="sm:col-span-2">
+          {(ids) => <Input id={ids.id} aria-describedby={ids.describedBy} invalid={ids.invalid} value={reason} onChange={(e) => setReason(e.target.value)} />}
+        </FormField>
       </div>
       {errors.form && (
         <p role="alert" className="mt-3 text-sm font-medium text-danger-text">

@@ -1,26 +1,33 @@
 import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { useToast } from '@/components/feedback/ToastProvider';
-import { useFleetImport } from '@/hooks/useCommercialQueries';
+import { useFleetImport, useImportHistory } from '@/hooks/useCommercialQueries';
+import { Select } from '@/components/forms/Select';
+import { onboardingService } from '@/services/commercialService';
+import { useOrgId } from '@/hooks/useFleetQueries';
+import { formatDateTime } from '@/utils/format';
 import { errorMessage } from '@/services/api/errors';
-import { importTemplate, IMPORT_MAX_ROWS, VEHICLE_REQUIRED, DRIVER_REQUIRED } from '@/domain/fleetImport';
-import type { FleetImportResult, ImportKind, ImportRowStatus } from '@/types/commercial';
+import { csvHeaders, DRIVER_COLUMNS, failedRowsCsv, importTemplate, IMPORT_MAX_ROWS, suggestMapping, VEHICLE_COLUMNS, VEHICLE_REQUIRED, DRIVER_REQUIRED } from '@/domain/fleetImport';
+import type { FleetImportResult, FleetImportRow, ImportColumnMapping, ImportKind, ImportRowStatus } from '@/types/commercial';
 
 const TONE: Record<ImportRowStatus, 'success' | 'warning' | 'danger'> = { valid: 'success', duplicate: 'warning', invalid: 'danger' };
 const STATUS: Record<ImportRowStatus, string> = { valid: 'Ready', duplicate: 'Duplicate', invalid: 'Needs fixing' };
 const NOUN: Record<ImportKind, [string, string]> = { vehicles: ['vehicle', 'vehicles'], drivers: ['driver', 'drivers'] };
 
-function downloadTemplate(kind: ImportKind) {
-  const blob = new Blob([importTemplate(kind)], { type: 'text/csv;charset=utf-8' });
+function downloadCsv(name: string, text: string) {
+  const blob = new Blob([text], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `chengeta-${kind}-template.csv`;
+  a.download = name;
   a.click();
   URL.revokeObjectURL(url);
 }
+const downloadTemplate = (kind: ImportKind) => downloadCsv(`chengeta-${kind}-template.csv`, importTemplate(kind));
+const downloadFailed = (kind: ImportKind, rows: FleetImportRow[], stem: string) => downloadCsv(`${stem.replace(/\.csv$/i, '')}-not-imported.csv`, failedRowsCsv(kind, rows));
 
 /**
  * Validates a CSV file first (nothing is created), shows every row's outcome,
@@ -30,12 +37,16 @@ function downloadTemplate(kind: ImportKind) {
 export function CsvImportPanel({ kind, onImported }: { kind: ImportKind; onImported?: (r: FleetImportResult) => void }) {
   const run = useFleetImport();
   const { notify } = useToast();
+  const qc = useQueryClient();
   const [file, setFile] = useState<{ name: string; text: string } | null>(null);
+  const [headers, setHeaders] = useState<string[]>([]);
+  const [mapping, setMapping] = useState<ImportColumnMapping>({});
   const [preview, setPreview] = useState<FleetImportResult | null>(null);
   const [done, setDone] = useState<FleetImportResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [one, many] = NOUN[kind];
-  const required = kind === 'vehicles' ? VEHICLE_REQUIRED : DRIVER_REQUIRED;
+  const required: readonly string[] = kind === 'vehicles' ? VEHICLE_REQUIRED : DRIVER_REQUIRED;
+  const columns: readonly string[] = kind === 'vehicles' ? VEHICLE_COLUMNS : DRIVER_COLUMNS;
 
   const check = async (f: File) => {
     setError(null);
@@ -46,9 +57,18 @@ export function CsvImportPanel({ kind, onImported }: { kind: ImportKind; onImpor
       return;
     }
     const text = await f.text();
+    const hs = csvHeaders(text);
+    const suggested = suggestMapping(hs, kind);
     setFile({ name: f.name, text });
+    setHeaders(hs);
+    setMapping(suggested);
+    await validate(text, f.name, suggested);
+  };
+  const validate = async (text: string, name: string, m: ImportColumnMapping) => {
+    setError(null);
+    setPreview(null);
     try {
-      setPreview(await run.mutateAsync({ kind, csv: text, dryRun: true }));
+      setPreview(await run.mutateAsync({ kind, csv: text, dryRun: true, fileName: name, mapping: m }));
     } catch (e) {
       setError(errorMessage(e));
     }
@@ -57,7 +77,8 @@ export function CsvImportPanel({ kind, onImported }: { kind: ImportKind; onImpor
     if (!file) return;
     setError(null);
     try {
-      const r = await run.mutateAsync({ kind, csv: file.text, dryRun: false });
+      const r = await run.mutateAsync({ kind, csv: file.text, dryRun: false, fileName: file.name, mapping });
+      await qc.invalidateQueries({ queryKey: ['imports'] });
       setDone(r);
       setPreview(null);
       notify({ tone: 'success', title: `${r.created} ${r.created === 1 ? one : many} imported`, description: r.rows.length - r.created ? `${r.rows.length - r.created} row(s) were not imported; see the list.` : undefined });
@@ -94,6 +115,33 @@ export function CsvImportPanel({ kind, onImported }: { kind: ImportKind; onImpor
         </label>
         {run.isPending && <span className="text-ink-muted">Checking…</span>}
       </div>
+      {file && headers.length > 0 && !done && (
+        <details className="rounded-md border border-line px-3 py-2" open={columns.some((c) => required.includes(c) && !mapping[c])}>
+          <summary className="cursor-pointer font-medium text-ink">Match your columns ({Object.values(mapping).filter(Boolean).length} of {columns.length} matched)</summary>
+          <p className="mt-1 text-xs text-ink-secondary">Choose which column in your file holds each field. Columns marked * are required.</p>
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            {columns.map((c) => (
+              <label key={c} className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-mono text-ink">
+                  {c}
+                  {required.includes(c) && ' *'}
+                </span>
+                <Select
+                  aria-label={`Column for ${c}`}
+                  size="sm"
+                  className="w-48"
+                  value={mapping[c] ?? ''}
+                  onChange={(e) => setMapping({ ...mapping, [c]: e.target.value })}
+                  options={[{ value: '', label: 'Not in my file' }, ...headers.map((h) => ({ value: h, label: h }))]}
+                />
+              </label>
+            ))}
+          </div>
+          <Button size="sm" variant="secondary" className="mt-2" loading={run.isPending} onClick={() => void validate(file.text, file.name, mapping)}>
+            Check again with these columns
+          </Button>
+        </details>
+      )}
       {error && (
         <p role="alert" className="font-medium text-danger-text">
           {error}
@@ -133,12 +181,60 @@ export function CsvImportPanel({ kind, onImported }: { kind: ImportKind; onImpor
               </tbody>
             </table>
           </div>
-          {preview && (
-            <Button size="sm" disabled={preview.counts.valid === 0} loading={run.isPending} onClick={() => void commit()}>
-              Import {preview.counts.valid} {preview.counts.valid === 1 ? one : many}
-            </Button>
-          )}
+          <div className="flex flex-wrap gap-2">
+            {preview && (
+              <Button size="sm" disabled={preview.counts.valid === 0} loading={run.isPending} onClick={() => void commit()}>
+                Import {preview.counts.valid} {preview.counts.valid === 1 ? one : many}
+              </Button>
+            )}
+            {result.counts.duplicate + result.counts.invalid > 0 && (
+              <Button size="sm" variant="ghost" onClick={() => downloadFailed(kind, result.rows, file?.name ?? kind)}>
+                Download rows not imported (CSV)
+              </Button>
+            )}
+          </div>
         </div>
+      )}
+    </div>
+  );
+}
+
+/** Committed imports for this organisation, with the rows that were not imported. */
+export function ImportHistory({ kind }: { kind: ImportKind }) {
+  const history = useImportHistory(kind);
+  const org = useOrgId();
+  const [error, setError] = useState<string | null>(null);
+  if (!history.data?.length) return null;
+  const download = async (id: string, fileName: string) => {
+    setError(null);
+    try {
+      const b = await onboardingService.importBatch(org, id);
+      downloadFailed(kind, b.failedRows, fileName);
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  };
+  return (
+    <div className="space-y-1 text-xs">
+      <p className="font-medium text-ink">Earlier {NOUN[kind][1]} imports</p>
+      <ul className="divide-y divide-line rounded-md border border-line">
+        {history.data.slice(0, 10).map((b) => (
+          <li key={b.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
+            <span className="text-ink-secondary">
+              {formatDateTime(b.createdAt)} · {b.fileName} · {b.createdBy} · <span className="text-ink">{b.created} imported</span>, {b.duplicates} duplicate, {b.invalid} not valid
+            </span>
+            {b.duplicates + b.invalid > 0 && (
+              <Button size="sm" variant="ghost" onClick={() => void download(b.id, b.fileName)}>
+                Rows not imported
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {error && (
+        <p role="alert" className="text-danger-text">
+          {error}
+        </p>
       )}
     </div>
   );
@@ -147,7 +243,10 @@ export function CsvImportPanel({ kind, onImported }: { kind: ImportKind; onImpor
 export function CsvImportModal({ kind, open, onClose }: { kind: ImportKind; open: boolean; onClose: () => void }) {
   return (
     <Modal open={open} onClose={onClose} size="lg" title={`Import ${NOUN[kind][1]} from CSV`}>
-      <CsvImportPanel kind={kind} />
+      <div className="space-y-4">
+        <CsvImportPanel kind={kind} />
+        <ImportHistory kind={kind} />
+      </div>
     </Modal>
   );
 }

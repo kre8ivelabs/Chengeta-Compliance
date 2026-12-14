@@ -18,7 +18,7 @@ import { SearchInput } from '@/components/forms/SearchInput';
 import { useToast } from '@/components/feedback/ToastProvider';
 import { useAuth } from '@/app/contexts/AuthContext';
 import { useMembers, useSettings } from '@/hooks/useOperationsQueries';
-import { useBilling, useChangeRole, useInviteUsers, useSetMemberStatus } from '@/hooks/useCommercialQueries';
+import { useBilling, useChangeRole, useInviteUsers, useRenewInvitation, useSetMemberStatus } from '@/hooks/useCommercialQueries';
 import { usePermission } from '@/hooks/usePermission';
 import { useTabParam } from '@/hooks/useTabParam';
 import { ApiError, errorMessage } from '@/services/api/errors';
@@ -280,6 +280,7 @@ export default function UsersPage() {
   const [status, setStatusFilter] = useState('');
   const [inviting, setInviting] = useState(false);
   const [links, setLinks] = useState<{ email: string; url: string }[] | null>(null);
+  const renew = useRenewInvitation();
   const [roleFor, setRoleFor] = useState<OrganisationMember | null>(null);
   const [confirm, setConfirm] = useState<{ member: OrganisationMember; to: 'active' | 'deactivated' } | null>(null);
 
@@ -321,6 +322,20 @@ export default function UsersPage() {
               label={`Actions for ${m.name}`}
               items={[
                 ...(m.status !== 'deactivated' ? [{ id: 'role', label: 'Change role', icon: <UserCog className="h-4 w-4" />, onSelect: () => setRoleFor(m) }] : []),
+                ...(m.status === 'invited'
+                  ? [
+                      {
+                        id: 'renew',
+                        label: 'New invitation link',
+                        icon: <UserPlus className="h-4 w-4" />,
+                        onSelect: () =>
+                          void renew
+                            .mutateAsync(m.id)
+                            .then((l) => setLinks([l]))
+                            .catch((e: unknown) => notify({ tone: 'error', title: 'No new link', description: errorMessage(e) })),
+                      },
+                    ]
+                  : []),
                 m.status === 'deactivated'
                   ? { id: 'reactivate', label: 'Reactivate', icon: <UserPlus className="h-4 w-4" />, onSelect: () => setConfirm({ member: m, to: 'active' }) }
                   : { id: 'deactivate', label: m.status === 'invited' ? 'Withdraw invitation' : 'Deactivate', tone: 'danger' as const, icon: <UserMinus className="h-4 w-4" />, onSelect: () => setConfirm({ member: m, to: 'deactivated' }) },
@@ -335,7 +350,7 @@ export default function UsersPage() {
         },
       },
     ],
-    [canManage, user?.email],
+    [canManage, user?.email, renew, notify],
   );
 
   return (

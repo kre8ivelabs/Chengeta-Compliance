@@ -1,4 +1,5 @@
 import type { AuthService } from '@/services/auth/authService';
+import { DEMO_PLATFORM_ROLE_BY_WORD } from './data/platformStaff';
 import type { AuthUser, OrganisationRole, Session } from '@/types/auth';
 import { ROLE_LABEL } from '@/constants/labels';
 import { ApiError } from '@/services/api/errors';
@@ -61,7 +62,7 @@ function userFromEmail(email: string): AuthUser {
     jobTitle: isPlatform ? 'Platform Administrator' : demoRole ? ROLE_LABEL[demoRole] : 'Compliance Manager',
     // Platform staff have no customer role. Under a customer's support grant they read as an auditor.
     role: isPlatform ? 'auditor' : (demoRole ?? 'organisation_admin'),
-    platformRole: isPlatform ? 'super_admin' : undefined,
+    platformRole: isPlatform ? (DEMO_PLATFORM_ROLE_BY_WORD[parts[1]?.toLowerCase() ?? ''] ?? 'super_admin') : undefined,
     // Platform staff belong to no customer organisation; access comes only from grants.
     organisationIds: isPlatform ? [] : MOCK_ORGANISATIONS.map((o) => o.id),
     lastSignInAt: new Date().toISOString(),
@@ -141,5 +142,10 @@ export const mockAuthService: AuthService = {
   async activateAccount(token) {
     await mockDelay(null, 900);
     if (!token) throw new ApiError(400, { code: 'invalid_token', message: 'This activation link is invalid or has expired.' });
+  },
+  async resendVerification() {
+    await mockDelay(null, 300);
+    // Demonstration accounts are treated as confirmed; nothing is sent.
+    return { emailSent: false, link: null };
   },
 };

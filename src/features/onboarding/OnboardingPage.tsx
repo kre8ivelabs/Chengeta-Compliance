@@ -14,7 +14,7 @@ import { errorMessage } from '@/services/api/errors';
 import { ROUTES } from '@/constants/routes';
 import { ONBOARDING_STEPS, type ImportKind } from '@/types/commercial';
 import { InvitationLinks, InviteModal } from '@/features/admin/UsersPage';
-import { CsvImportPanel } from './CsvImport';
+import { CsvImportPanel, ImportHistory } from './CsvImport';
 
 type StepState = 'done' | 'skipped' | 'open';
 
@@ -166,6 +166,7 @@ export default function OnboardingPage() {
                   ))}
                 </div>
                 <CsvImportPanel key={importKind} kind={importKind} />
+                <ImportHistory kind={importKind} />
                 {actions(9, { doneDisabled: facts.vehicles === 0 ? 'Add or import at least one vehicle first, or skip.' : undefined })}
               </>
             )}

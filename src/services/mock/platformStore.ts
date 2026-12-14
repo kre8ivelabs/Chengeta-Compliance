@@ -1,3 +1,4 @@
+import { platformRoleHas, type PlatformPermission } from '@/domain/platformPermissions';
 import type {
   AccountStatus,
   CommercialSettings,
@@ -437,6 +438,12 @@ export function isPlatformSession(): boolean {
 
 export function requirePlatformAdmin(): void {
   if (!isPlatformSession()) throw new ApiError(403, { code: 'forbidden', message: 'CHENGETA platform administrators only.' });
+}
+
+/** As the API does: the staff member's platform role must carry the permission. */
+export function requirePlatformPermission(permission: PlatformPermission): void {
+  requirePlatformAdmin();
+  if (!platformRoleHas(readMockSession()?.user.platformRole, permission)) throw new ApiError(403, { code: 'forbidden', message: 'Your CHENGETA role does not allow this action.' });
 }
 
 export function logPlatform(action: string, organisationId: string | null, summary: string): void {

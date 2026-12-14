@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router';
 import { Check, ShieldCheck } from 'lucide-react';
 import { useAuth } from '@/app/contexts/AuthContext';
@@ -95,6 +95,11 @@ export default function RegisterPage() {
   const ad = (k: keyof Admin) => (v: string) => setAdmin((s) => ({ ...s, [k]: v }));
   const err = (k: string) => errors[k];
 
+  // One key per administrator email: a retried submission (double click, lost
+  // response) returns the organisation already created instead of a duplicate.
+  const adminEmail = admin.email.trim().toLowerCase();
+  const idempotencyKey = useMemo(() => `reg-${adminEmail.length}-${crypto.randomUUID()}`, [adminEmail]);
+
   const next = () => {
     const e = validateStep(step, org, admin, lists, agreed, confirm);
     setErrors(e);
@@ -108,7 +113,7 @@ export default function RegisterPage() {
     setFormError(null);
     setSubmitting(true);
     try {
-      await registrationService.register({ organisation: { ...org, departments: splitList(lists.departments), branches: splitList(lists.branches) }, administrator: admin, planCode: plan });
+      await registrationService.register({ organisation: { ...org, departments: splitList(lists.departments), branches: splitList(lists.branches) }, administrator: admin, planCode: plan }, idempotencyKey);
       await login({ email: admin.email.trim().toLowerCase(), password: admin.password, rememberMe: false });
       navigate(ROUTES.onboarding, { replace: true });
     } catch (x) {

@@ -88,6 +88,15 @@ function StatusNotice({ data, canManage, onCancelChange, cancelling }: { data: B
       text: d === 0 ? 'Your trial has ended. Records are read-only until the subscription is activated.' : `Your trial ends on ${formatDate(sub.trialEndsAt)} (${d} day${d === 1 ? '' : 's'} left). Activate the subscription to keep full access.`,
     });
   }
+  if (data.pendingActivationInvoiceId) {
+    const inv = data.invoices.find((i) => i.id === data.pendingActivationInvoiceId);
+    notices.push({
+      tone: 'brand',
+      text: `Activation requested. Your paid subscription starts when CHENGETA confirms payment of ${inv ? `invoice ${inv.number}` : 'the activation invoice'}. Reporting a payment reference does not activate it by itself.`,
+    });
+  }
+  if (sub.status === 'expired') notices.push({ tone: 'danger', text: 'Your trial has ended. Records are read-only until the subscription is activated and CHENGETA confirms payment.' });
+  if (data.accountStatus === 'suspended' && sub.status !== 'suspended') notices.push({ tone: 'danger', text: 'CHENGETA has suspended this account. Records are read-only. Contact CHENGETA support.' });
   if (sub.status === 'past_due') notices.push({ tone: 'warning', text: 'An invoice is overdue. Pay it and report the payment reference below. CHENGETA may suspend the account if it stays unpaid.' });
   if (sub.status === 'suspended') notices.push({ tone: 'danger', text: 'The account is suspended. Your records are read-only. Contact CHENGETA support to restore access.' });
   if (sub.status === 'cancelled') notices.push({ tone: 'danger', text: 'The subscription has ended. Your records remain available read-only for the retention period.' });
@@ -160,7 +169,7 @@ function OverviewTab({ data, canManage, isAdmin }: { data: BillingOverview; canM
     try {
       if (confirm === 'activate') await activate.mutateAsync(period);
       else await cancelAtEnd.mutateAsync(confirm === 'cancel');
-      notify({ tone: 'success', title: confirm === 'activate' ? 'Subscription activated' : confirm === 'cancel' ? 'Cancellation scheduled' : 'Subscription will continue', description: confirm === 'activate' ? 'Your first invoice is under Invoices.' : undefined });
+      notify({ tone: 'success', title: confirm === 'activate' ? 'Activation invoice issued' : confirm === 'cancel' ? 'Cancellation scheduled' : 'Subscription will continue', description: confirm === 'activate' ? 'Pay it and report the payment reference under Invoices. CHENGETA activates the subscription once payment is confirmed.' : undefined });
     } catch (e) {
       notify({ tone: 'error', title: 'Could not update the subscription', description: errorMessage(e) });
     }
@@ -205,7 +214,7 @@ function OverviewTab({ data, canManage, isAdmin }: { data: BillingOverview; canM
           </div>
           {canManage && (
             <div className="flex flex-wrap gap-2 border-t border-line pt-4">
-              {sub.status === 'trialing' && (
+              {(sub.status === 'trialing' || sub.status === 'expired') && !data.pendingActivationInvoiceId && (
                 <>
                   <Select
                     aria-label="Billing period"
@@ -263,7 +272,7 @@ function OverviewTab({ data, canManage, isAdmin }: { data: BillingOverview; canM
         title={confirm === 'activate' ? `Activate ${plan.name}?` : confirm === 'cancel' ? 'Cancel at the end of the period?' : 'Keep the subscription?'}
         message={
           confirm === 'activate'
-            ? `The trial ends now and a ${period} billing period starts. CHENGETA issues an invoice for ${formatPlanPrice(plan, period, data.settings.annualDiscountPercent)}${additionalVehicles(terms, usage) > 0 ? ' plus your additional vehicles' : ''}. Choose monthly or annual billing below the plan details before confirming.`
+            ? `CHENGETA issues an activation invoice for ${formatPlanPrice(plan, period, data.settings.annualDiscountPercent)}${additionalVehicles(terms, usage) > 0 ? ' plus your additional vehicles' : ''}, billed ${period}. Your trial continues until CHENGETA confirms the payment; the paid period starts then.`
             : confirm === 'cancel'
               ? `Full access continues until ${formatDate(sub.currentPeriodEnd)}. After that your records are read-only for the retention period. You can change your mind before then.`
               : 'The scheduled cancellation is withdrawn and the subscription renews as normal.'

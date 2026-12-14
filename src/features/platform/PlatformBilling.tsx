@@ -7,6 +7,7 @@ import { ErrorState } from '@/components/ui/ErrorState';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { FormField } from '@/components/forms/FormField';
 import { Input } from '@/components/forms/Input';
+import { commercialAdminServerSupport } from '@/services/paymentsService';
 import { Select } from '@/components/forms/Select';
 import { Textarea } from '@/components/forms/Textarea';
 import { useToast } from '@/components/feedback/ToastProvider';
@@ -23,6 +24,7 @@ import {
   useUpdateProvider,
   useVoidInvoice,
 } from '@/hooks/usePaymentsQueries';
+import { useRejectPaymentReport } from '@/hooks/useCommercialQueries';
 import { errorMessage } from '@/services/api/errors';
 import { INVOICE_KIND_LABEL, INVOICE_STATUS_LABEL, INVOICE_STATUS_TONE } from '@/constants/commercialLabels';
 import { modeBlocker } from '@/domain/payments/providers';
@@ -33,7 +35,7 @@ import { CHANNEL_LABEL, LEDGER_LABEL, PAYMENT_STATUS_LABEL, PAYMENT_STATUS_TONE,
 import { SimpleTable, money, parseAmount } from '@/features/payments/parts';
 
 const balance = (i: Invoice) => Math.max(0, i.totalMinor - i.paidMinor - i.creditedMinor);
-type Action = { kind: 'confirm' | 'void' | 'credit'; invoice: Invoice } | { kind: 'issue' } | { kind: 'refund'; refundId: string };
+type Action = { kind: 'confirm' | 'void' | 'credit' | 'reject'; invoice: Invoice } | { kind: 'issue' } | { kind: 'refund'; refundId: string };
 
 export function PlatformInvoices() {
   const view = useCommercialAdmin();
@@ -55,9 +57,11 @@ export function PlatformInvoices() {
           actions={
             <div className="flex gap-2">
               <Select aria-label="Show" size="sm" className="w-44" value={status} onChange={(e) => setStatus(e.target.value)} options={[{ value: 'open', label: 'Awaiting payment' }, { value: 'paid', label: 'Paid' }, { value: 'void', label: 'Void' }, { value: 'all', label: 'All' }]} />
-              <Button size="sm" onClick={() => setAction({ kind: 'issue' })}>
-                Issue invoice
-              </Button>
+              {commercialAdminServerSupport.invoiceIssuing && (
+                <Button size="sm" onClick={() => setAction({ kind: 'issue' })}>
+                  Issue invoice
+                </Button>
+              )}
             </div>
           }
         />
@@ -94,7 +98,12 @@ export function PlatformInvoices() {
                         Confirm transfer
                       </Button>
                     )}
-                    {i.status !== 'void' && (
+                    {i.status === 'payment_reported' && (
+                      <Button size="sm" variant="ghost" onClick={() => setAction({ kind: 'reject', invoice: i })}>
+                        Not found
+                      </Button>
+                    )}
+                    {i.status !== 'void' && commercialAdminServerSupport.creditNotes && (
                       <Button size="sm" variant="ghost" onClick={() => setAction({ kind: 'credit', invoice: i })}>
                         Credit
                       </Button>
@@ -111,7 +120,7 @@ export function PlatformInvoices() {
           </SimpleTable>
         </CardBody>
       </Card>
-      {owed.length > 0 && (
+      {owed.length > 0 && commercialAdminServerSupport.chengetaRefunds && (
         <Card>
           <CardHeader title="Refunds owed to customers" subtitle="From credit notes on invoices that were already paid." />
           <CardBody className="space-y-2 text-sm">
@@ -159,12 +168,14 @@ function InstructionsCard({ text }: { text: string | null }) {
   const set = useSetPaymentInstructions();
   const { notify } = useToast();
   const [value, setValue] = useState(text ?? '');
+  const [reason, setReason] = useState('');
   return (
     <Card>
       <CardHeader title="Bank-transfer instructions" subtitle="Shown to customers on the billing page. Enter CHENGETA TECHNOLOGIES’ real account details only." />
       <CardBody className="space-y-3">
         <Textarea aria-label="Bank-transfer instructions" rows={4} value={value} onChange={(e) => setValue(e.target.value)} placeholder="Bank, branch, account name, account number, reference to quote" />
-        <Button size="sm" loading={set.isPending} onClick={() => set.mutateAsync(value).then(() => notify({ tone: 'success', title: 'Instructions saved' })).catch((e: unknown) => notify({ tone: 'error', title: 'Not saved', description: errorMessage(e) }))}>
+        <Input aria-label="Reason for the change" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason for the change (kept in the audit log)" />
+        <Button size="sm" loading={set.isPending} onClick={() => set.mutateAsync({ text: value, reason }).then(() => { setReason(''); notify({ tone: 'success', title: 'Instructions saved' }); }).catch((e: unknown) => notify({ tone: 'error', title: 'Not saved', description: errorMessage(e) }))}>
           Save instructions
         </Button>
       </CardBody>
@@ -179,20 +190,23 @@ function ActionModal({ action, orgs, fees, onClose }: { action: Action; orgs: { 
   const issueSub = useIssueSubscriptionInvoice();
   const issueSvc = useIssueServiceInvoice();
   const refund = useCompleteChengetaRefund();
+  const reject = useRejectPaymentReport();
   const { notify } = useToast();
   const [text, setText] = useState('');
+  const [reason, setReason] = useState('');
   const [amount, setAmount] = useState('');
   const [orgId, setOrgId] = useState(orgs[0]?.value ?? '');
   const [what, setWhat] = useState('subscription');
   const [qty, setQty] = useState('1');
   const [error, setError] = useState<string | null>(null);
-  const busy = confirm.isPending || voidInv.isPending || credit.isPending || issueSub.isPending || issueSvc.isPending || refund.isPending;
+  const busy = reject.isPending || confirm.isPending || voidInv.isPending || credit.isPending || issueSub.isPending || issueSvc.isPending || refund.isPending;
   const inv = 'invoice' in action ? action.invoice : null;
-  const title = action.kind === 'confirm' ? `Confirm bank transfer for ${inv!.number}` : action.kind === 'void' ? `Void ${inv!.number}` : action.kind === 'credit' ? `Credit note on ${inv!.number}` : action.kind === 'issue' ? 'Issue an invoice' : 'Record refund paid';
+  const title = action.kind === 'reject' ? `Reported payment not found for ${inv!.number}` : action.kind === 'confirm' ? `Confirm bank transfer for ${inv!.number}` : action.kind === 'void' ? `Void ${inv!.number}` : action.kind === 'credit' ? `Credit note on ${inv!.number}` : action.kind === 'issue' ? 'Issue an invoice' : 'Record refund paid';
   const run = async () => {
     setError(null);
     try {
-      if (action.kind === 'confirm') await confirm.mutateAsync({ invoiceId: action.invoice.id, statementReference: text, amountMinor: amount.trim() ? parseAmount(amount) : null });
+      if (action.kind === 'confirm') await confirm.mutateAsync({ invoiceId: action.invoice.id, statementReference: text, amountMinor: amount.trim() ? parseAmount(amount) : null, reason });
+      if (action.kind === 'reject') await reject.mutateAsync({ invoiceId: action.invoice.id, reason: text });
       if (action.kind === 'void') await voidInv.mutateAsync({ invoiceId: action.invoice.id, reason: text });
       if (action.kind === 'credit') await credit.mutateAsync({ invoiceId: action.invoice.id, amountMinor: parseAmount(amount), reason: text });
       if (action.kind === 'issue') {
@@ -212,7 +226,7 @@ function ActionModal({ action, orgs, fees, onClose }: { action: Action; orgs: { 
       onClose={onClose}
       size="sm"
       title={title}
-      description={action.kind === 'confirm' ? 'Only after you have found the money on CHENGETA’s bank statement.' : action.kind === 'credit' ? 'The invoice itself is not changed. A credit beyond the unpaid balance becomes a refund owed.' : undefined}
+      description={action.kind === 'reject' ? 'Use when the customer’s reported transfer cannot be found on CHENGETA’s bank statement. The invoice goes back to awaiting payment and the customer sees your reason.' : action.kind === 'confirm' ? 'Only after you have found the money on CHENGETA’s bank statement.' : action.kind === 'credit' ? 'The invoice itself is not changed. A credit beyond the unpaid balance becomes a refund owed.' : undefined}
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
@@ -249,6 +263,11 @@ function ActionModal({ action, orgs, fees, onClose }: { action: Action; orgs: { 
         <FormField label={action.kind === 'confirm' ? 'Bank statement reference' : action.kind === 'refund' ? 'Bank reference of the refund' : action.kind === 'issue' ? 'Note on the invoice line (optional)' : 'Reason'}>
           {(ids) => <Input id={ids.id} value={text} onChange={(e) => setText(e.target.value)} />}
         </FormField>
+        {action.kind === 'confirm' && (
+          <FormField label="Reason / verification note" required hint="For example: “Matched on the CBZ statement of 14 Dec”. Kept in the audit log.">
+            {(ids) => <Input id={ids.id} aria-describedby={ids.describedBy} value={reason} onChange={(e) => setReason(e.target.value)} />}
+          </FormField>
+        )}
         {error && (
           <p role="alert" className="text-sm font-medium text-danger-text">
             {error}
@@ -327,9 +346,13 @@ export function PlatformPayments() {
           title="Transactions"
           subtitle="Amounts, references and statuses only. Customer documents are not visible here."
           actions={
-            <Button size="sm" disabled={v.unsettled.length === 0} onClick={() => setSettling(true)}>
-              Record settlement ({v.unsettled.length})
-            </Button>
+            commercialAdminServerSupport.settlements ? (
+              <Button size="sm" disabled={v.unsettled.length === 0} onClick={() => setSettling(true)}>
+                Record settlement ({v.unsettled.length})
+              </Button>
+            ) : (
+              <span className="text-xs text-ink-muted">Settlement recording is not yet available in the live service.</span>
+            )
           }
         />
         <CardBody className="p-0">

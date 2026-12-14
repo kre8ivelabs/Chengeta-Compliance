@@ -143,6 +143,12 @@ describe('email verification and invitations', () => {
     const inv = list.body.data.find((i: { email: string }) => i.email === b.body.data.invited[0].email);
     expect((await admin.post(`/members/invitations/${inv.id}/revoke`)).status).toBe(204);
     expect((await pub().get(`/auth/invitations/${tokenB}`)).status).toBe(404);
+
+    // Withdrawing an invited member from the users list also cancels the link.
+    const c = await admin.post('/members/invitations', { invitations: [{ email: `wd.${randomUUID().slice(0, 6)}@test.example`, name: 'Withdrawn Person', role: 'auditor' }] });
+    const tokenC = new URL(c.body.data.links[0].url).searchParams.get('token')!;
+    expect((await admin.patch(`/members/${c.body.data.invited[0].id}`, { status: 'deactivated' })).status).toBe(200);
+    expect((await pub().post(`/auth/invitations/${tokenC}/accept`, { firstName: 'W', lastName: 'P', password: PASSWORD })).status).toBe(404);
   });
 
   it('enforces who may invite, user limits and staff separation', async () => {

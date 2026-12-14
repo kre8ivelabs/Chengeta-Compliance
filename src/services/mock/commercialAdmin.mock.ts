@@ -13,7 +13,7 @@ import type { Currency } from '@/types/compliance';
 import type { CommercialSettings, CreditNote, CustomTerms, Invoice, InvoiceLine, PlanCode, PlanConfig, PlanConfigInput, PricingChange, ServiceFee } from '@/types/commercial';
 import type { Beneficiary, LedgerEntry, PaymentProvider, PaymentRequest, PaymentTransaction, ProviderMode, RefundRecord, SettlementBatch, WebhookEvent } from '@/types/payments';
 import { ApiError } from '@/services/api/errors';
-import { ALL_MODULES, formatMinorAmount } from '@/domain/entitlements';
+import { addPeriod, ALL_MODULES, formatMinorAmount } from '@/domain/entitlements';
 import { ledgerBalances } from '@/domain/payments/ledger';
 import { PROVIDER_MODE_LABEL, modeBlocker } from '@/domain/payments/providers';
 import { mockDelay } from './delay';
@@ -29,6 +29,7 @@ import {
   platform,
   postLedger,
   requirePlatformAdmin,
+  requirePlatformPermission,
   savePlatform,
   subscriptionLines,
   subscriptionOf,
@@ -66,11 +67,11 @@ export interface PaymentsAdminView {
   unsettled: (PaymentTransaction & { organisationName: string })[];
 }
 
-function recordChange(subject: string, version: number, changes: PricingChange['changes']) {
+function recordChange(subject: string, version: number, changes: PricingChange['changes'], reason: string) {
   if (!changes.length) return;
   const p = platform();
-  p.pricingChanges.unshift({ id: newId('prc'), at: nowIso(), actor: actorName(), subject, version, changes });
-  logPlatform('pricing_changed', null, `${subject} changed (version ${version}): ${changes.map((c) => `${c.field} ${c.from} → ${c.to}`).join('; ')}.`);
+  p.pricingChanges.unshift({ id: newId('prc'), at: nowIso(), actor: actorName(), subject, version, changes, reason });
+  logPlatform('pricing_changed', null, `${subject} changed (version ${version}): ${changes.map((c) => `${c.field} ${c.from} → ${c.to}`).join('; ')}. Reason: ${reason}`);
 }
 
 function diff<T extends object>(before: T, after: T, fields: { key: keyof T; label: string; fmt?: (v: unknown) => string }[]) {
@@ -115,6 +116,13 @@ function findInvoice(id: string): Invoice {
   return inv;
 }
 
+/** Sensitive administrative actions carry a recorded reason (10–500 characters), as on the server. */
+function requireReason(reason: string): string {
+  const r = reason.trim();
+  if (r.length < 10 || r.length > 500) throw invalid('Give a reason for this change (10–500 characters). It is kept in the audit log.', { reason: ['Give a reason (at least 10 characters).'] });
+  return r;
+}
+
 const orgName = (id: string) => platform().organisations.find((o) => o.id === id)?.name ?? id;
 
 export const mockCommercialAdminService = {
@@ -124,8 +132,9 @@ export const mockCommercialAdminService = {
   },
 
   /** Changes a plan. Bumps its version; invoices already issued keep their own copy of the prices. */
-  async updatePlan(code: PlanCode, input: PlanConfigInput): Promise<CommercialAdminView> {
-    requirePlatformAdmin();
+  async updatePlan(code: PlanCode, input: PlanConfigInput, reason: string): Promise<CommercialAdminView> {
+    requirePlatformPermission('platform:pricing:manage');
+    const why = requireReason(reason);
     const p = platform();
     const plan = p.plans.find((x) => x.code === code);
     if (!plan) throw notFound('Plan');
@@ -175,13 +184,14 @@ export const mockCommercialAdminService = {
     plan.version += 1;
     plan.updatedAt = nowIso();
     plan.updatedBy = actorName();
-    recordChange(`${plan.name} plan`, plan.version, changes);
+    recordChange(`${plan.name} plan`, plan.version, changes, why);
     savePlatform();
     return mockDelay(adminView(), 250);
   },
 
-  async updateSettings(input: Pick<CommercialSettings, 'annualDiscountPercent' | 'paymentTermsDays'>): Promise<CommercialAdminView> {
-    requirePlatformAdmin();
+  async updateSettings(input: Pick<CommercialSettings, 'annualDiscountPercent' | 'paymentTermsDays'>, reason: string): Promise<CommercialAdminView> {
+    requirePlatformPermission('platform:pricing:manage');
+    const why = requireReason(reason);
     const errors: Record<string, string[]> = {};
     if (!Number.isFinite(input.annualDiscountPercent) || input.annualDiscountPercent < 0 || input.annualDiscountPercent > 50) errors.annualDiscountPercent = ['Use 0–50%.'];
     if (!Number.isInteger(input.paymentTermsDays) || input.paymentTermsDays < 0 || input.paymentTermsDays > 90) errors.paymentTermsDays = ['Use 0–90 days.'];
@@ -198,13 +208,14 @@ export const mockCommercialAdminService = {
     s.version += 1;
     s.updatedAt = nowIso();
     s.updatedBy = actorName();
-    recordChange('Commercial settings', s.version, changes);
+    recordChange('Commercial settings', s.version, changes, why);
     savePlatform();
     return mockDelay(adminView(), 200);
   },
 
-  async updateServiceFee(code: string, input: Pick<ServiceFee, 'name' | 'amountMinor' | 'unit' | 'active'>): Promise<CommercialAdminView> {
-    requirePlatformAdmin();
+  async updateServiceFee(code: string, input: Pick<ServiceFee, 'name' | 'amountMinor' | 'unit' | 'active'>, reason: string): Promise<CommercialAdminView> {
+    requirePlatformPermission('platform:pricing:manage');
+    const why = requireReason(reason);
     const s = platform().commercial;
     const fee = s.serviceFees.find((f) => f.code === code);
     if (!fee) throw notFound('Service fee');
@@ -225,14 +236,15 @@ export const mockCommercialAdminService = {
     s.version += 1;
     s.updatedAt = nowIso();
     s.updatedBy = actorName();
-    recordChange(`Service fee “${fee.name}”`, s.version, changes);
+    recordChange(`Service fee “${fee.name}”`, s.version, changes, why);
     savePlatform();
     return mockDelay(adminView(), 200);
   },
 
   /** Records the terms of a signed customer agreement. They apply from the next invoice. */
-  async setCustomTerms(orgId: string, terms: Omit<CustomTerms, 'agreedBy' | 'agreedAt'> | null): Promise<CommercialAdminView> {
-    requirePlatformAdmin();
+  async setCustomTerms(orgId: string, terms: Omit<CustomTerms, 'agreedBy' | 'agreedAt'> | null, reason: string): Promise<CommercialAdminView> {
+    requirePlatformPermission('platform:subscriptions:manage');
+    const why = requireReason(reason);
     const org = organisationOf(orgId);
     const sub = subscriptionOf(orgId);
     if (terms) {
@@ -254,25 +266,26 @@ export const mockCommercialAdminService = {
       ? `recorded agreement ${terms.agreementReference.trim()} (${money(terms.monthlyPriceMinor)}/month, ${terms.includedVehicles ?? 'plan'} vehicles, ${terms.includedUsers ?? 'plan'} users, ${terms.discountPercent}% discount)`
       : `removed agreement ${before?.agreementReference ?? ''}`;
     platform().subscriptionEvents.unshift({ id: newId('sev'), organisationId: orgId, at: nowIso(), actor: actorName(), type: 'terms_changed', summary: `CHENGETA ${summary}. Applies from the next invoice.` });
-    logPlatform('custom_terms_changed', orgId, `${org.name}: ${summary}.`);
+    logPlatform('custom_terms_changed', orgId, `${org.name}: ${summary}. Reason: ${why}`);
     savePlatform();
     return mockDelay(adminView(), 200);
   },
 
-  async setPaymentInstructions(text: string): Promise<CommercialAdminView> {
-    requirePlatformAdmin();
+  async setPaymentInstructions(text: string, reason: string): Promise<CommercialAdminView> {
+    requirePlatformPermission('platform:config:manage');
+    const why = requireReason(reason);
     const p = platform();
     const v = text.trim();
     if (v && v.length < 20) throw invalid('Give the full bank details (bank, branch, account name and number, reference format).', { text: ['Give the full bank details.'] });
     p.manualPaymentInstructions = v || null;
-    logPlatform('payment_instructions_changed', null, v ? 'Updated the bank-transfer instructions shown on CHENGETA invoices.' : 'Removed the bank-transfer instructions.');
+    logPlatform('payment_instructions_changed', null, `${v ? 'Updated the bank-transfer instructions shown on CHENGETA invoices.' : 'Removed the bank-transfer instructions.'} Reason: ${why}`);
     savePlatform();
     return mockDelay(adminView(), 200);
   },
 
   /** Issues an invoice for the customer's current subscription period at today's prices. */
   async issueSubscriptionInvoice(orgId: string): Promise<Invoice> {
-    requirePlatformAdmin();
+    requirePlatformPermission('platform:billing:manage');
     const org = organisationOf(orgId);
     const sub = subscriptionOf(orgId);
     const p = platform();
@@ -287,7 +300,7 @@ export const mockCommercialAdminService = {
 
   /** Invoices a configured CHENGETA service (onboarding, training, integration work). */
   async issueServiceInvoice(orgId: string, feeCode: string, quantity: number, note: string): Promise<Invoice> {
-    requirePlatformAdmin();
+    requirePlatformPermission('platform:billing:manage');
     const org = organisationOf(orgId);
     const fee = platform().commercial.serviceFees.find((f) => f.code === feeCode);
     if (!fee) throw notFound('Service');
@@ -302,8 +315,9 @@ export const mockCommercialAdminService = {
   },
 
   /** Confirms a bank transfer after it is seen on CHENGETA's bank statement. */
-  async confirmBankTransfer(invoiceId: string, statementReference: string, amountMinor: number | null): Promise<Invoice> {
-    requirePlatformAdmin();
+  async confirmBankTransfer(invoiceId: string, statementReference: string, amountMinor: number | null, reason: string): Promise<Invoice> {
+    requirePlatformPermission('platform:billing:manage');
+    const why = requireReason(reason);
     const inv = findInvoice(invoiceId);
     if (!['issued', 'overdue', 'payment_reported', 'partially_paid'].includes(inv.status)) throw conflict('This invoice is not awaiting payment.');
     if (statementReference.trim().length < 3) throw invalid('Enter the bank statement reference you matched.', { statementReference: ['Enter the bank statement reference.'] });
@@ -311,18 +325,23 @@ export const mockCommercialAdminService = {
     if (platform().receipts.some((r) => r.providerReference === statementReference.trim() && r.subjectId === inv.id)) throw conflict('This bank reference has already been recorded against this invoice.', 'duplicate');
     const receipt = confirmInvoicePayment(inv, { at: nowIso(), by: actorName(), reference: inv.paymentReference ?? inv.number, channel: 'Bank transfer', providerReference: statementReference.trim(), confirmation: 'manual_confirmation', amountMinor: amountMinor ?? undefined });
     const sub = subscriptionOf(inv.organisationId);
-    if (inv.status === 'paid' && sub.status === 'past_due') sub.status = 'active';
-    logPlatform('payment_confirmed', inv.organisationId, `Confirmed ${formatMinorAmount(receipt.amountMinor, inv.currency)} against ${inv.number} (bank ref ${statementReference.trim()}); receipt ${receipt.number}.`);
+    if (inv.status === 'paid' && inv.kind === 'subscription' && inv.periodStart === null && (sub.status === 'trialing' || sub.status === 'expired')) {
+      // The activation invoice is paid: the paid subscription starts now.
+      const start = nowIso();
+      Object.assign(sub, { status: 'active', trialEndsAt: null, currentPeriodStart: start, currentPeriodEnd: addPeriod(start, sub.billingPeriod) });
+      platform().subscriptionEvents.unshift({ id: newId('sev'), organisationId: inv.organisationId, at: start, actor: actorName(), type: 'activated', summary: `Payment of ${inv.number} confirmed. Subscription active until ${sub.currentPeriodEnd.slice(0, 10)}.` });
+    } else if (inv.status === 'paid' && sub.status === 'past_due') sub.status = 'active';
+    logPlatform('payment_confirmed', inv.organisationId, `Confirmed ${formatMinorAmount(receipt.amountMinor, inv.currency)} against ${inv.number} (bank ref ${statementReference.trim()}); receipt ${receipt.number}. Reason: ${why}`);
     savePlatform();
     return mockDelay(clone(inv), 250);
   },
 
   async voidInvoice(invoiceId: string, reason: string): Promise<Invoice> {
-    requirePlatformAdmin();
+    requirePlatformPermission('platform:billing:manage');
     const inv = findInvoice(invoiceId);
     if (inv.paidMinor > 0) throw conflict('Payments have been received against this invoice. Issue a credit note instead.');
     if (inv.status === 'void') throw conflict('Already void.');
-    if (reason.trim().length < 5) throw invalid('Give a reason.', { reason: ['Give a reason.'] });
+    requireReason(reason);
     inv.status = 'void';
     inv.voidReason = reason.trim();
     const original = platform().ledger.find((e) => e.relatedId === inv.id && e.type === 'invoice_issued');
@@ -334,7 +353,7 @@ export const mockCommercialAdminService = {
 
   /** Reduces what the customer owes on an invoice. The invoice itself is never edited. */
   async issueCreditNote(invoiceId: string, amountMinor: number, reason: string): Promise<CreditNote> {
-    requirePlatformAdmin();
+    requirePlatformPermission('platform:billing:manage');
     const inv = findInvoice(invoiceId);
     if (inv.status === 'void') throw conflict('This invoice is void.');
     const max = inv.totalMinor - inv.creditedMinor;
