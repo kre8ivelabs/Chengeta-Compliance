@@ -9,7 +9,7 @@ import {
   userAdminService,
   type AuditQuery,
 } from '@/services/commercialService';
-import type { ImportKind, Invitation, NewTicketInput, PlanCode, PlanConfigInput, AccountStatus, SupportAccessScope, TicketAttachment, TicketStatus } from '@/types/commercial';
+import type { BillingPeriod, ImportKind, Invitation, NewTicketInput, PlanCode, AccountStatus, SupportAccessScope, TicketAttachment, TicketStatus } from '@/types/commercial';
 import type { OrganisationRole } from '@/types/auth';
 import { useInvalidateFleet, useOrgId } from './useFleetQueries';
 
@@ -31,9 +31,9 @@ export function useBilling() {
   const org = useOrgId();
   return useQuery({ queryKey: ['billing', org], queryFn: () => billingService.overview(org), enabled: !!org });
 }
-export const useChangePlan = () => useOrgMutation((org, code: PlanCode) => billingService.changePlan(org, code));
+export const useChangePlan = () => useOrgMutation((org, a: { code: PlanCode; period?: BillingPeriod }) => billingService.changePlan(org, a.code, a.period));
 export const useCancelScheduledChange = () => useOrgMutation((org, _: void) => billingService.cancelScheduledChange(org));
-export const useActivateSubscription = () => useOrgMutation((org, _: void) => billingService.activate(org));
+export const useActivateSubscription = () => useOrgMutation((org, period: BillingPeriod | undefined) => billingService.activate(org, period));
 export const useSetCancelAtPeriodEnd = () => useOrgMutation((org, cancel: boolean) => billingService.setCancelAtPeriodEnd(org, cancel));
 export const useReportPayment = () => useOrgMutation((org, a: { invoiceId: string; reference: string }) => billingService.reportPayment(org, a.invoiceId, a.reference));
 
@@ -96,11 +96,6 @@ export function usePlatformAccess() {
 export function usePlatformAudit() {
   return useQuery({ queryKey: ['platform', 'audit'], queryFn: () => platformService.auditLog() });
 }
-export const useUpdatePlan = () => usePlatformMutation((a: { code: PlanCode; input: PlanConfigInput }) => platformService.updatePlan(a.code, a.input));
-export const useSetPaymentInstructions = () => usePlatformMutation((text: string) => platformService.setPaymentInstructions(text));
-export const useIssueInvoice = () => usePlatformMutation((orgId: string) => platformService.issueInvoice(orgId));
-export const useConfirmPayment = () => usePlatformMutation((invoiceId: string) => platformService.confirmPayment(invoiceId));
-export const useVoidInvoice = () => usePlatformMutation((a: { invoiceId: string; reason: string }) => platformService.voidInvoice(a.invoiceId, a.reason));
 export const useSetAccountStatus = () => usePlatformMutation((a: { orgId: string; status: AccountStatus; reason: string }) => platformService.setAccountStatus(a.orgId, a.status, a.reason));
 export const useUpdateTicket = () => usePlatformMutation((a: { ticketId: string; patch: { status?: TicketStatus; assignee?: string | null; resolution?: string } }) => platformService.updateTicket(a.ticketId, a.patch));
 export const useReplyTicket = () => usePlatformMutation((a: { ticketId: string; text: string; awaitCustomer: boolean }) => platformService.replyToTicket(a.ticketId, a.text, a.awaitCustomer));

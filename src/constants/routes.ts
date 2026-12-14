@@ -20,6 +20,8 @@ export const ROUTES = {
   renewals: '/compliance/renewals',
   documents: '/documents',
   finance: '/finance',
+  payments: '/payments',
+  paymentCheckout: '/payments/checkout',
   intelligence: '/intelligence',
   workflows: '/compliance/workflows',
   reports: '/reports',

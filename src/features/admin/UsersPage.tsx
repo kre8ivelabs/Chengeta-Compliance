@@ -28,6 +28,7 @@ import type { OrganisationRole } from '@/types/auth';
 import type { OrganisationMember } from '@/types/users';
 import type { Invitation } from '@/types/commercial';
 import { formatDate, formatRelative } from '@/utils/format';
+import { effectiveTerms } from '@/domain/entitlements';
 
 const TABS = ['members', 'roles'] as const;
 const ROLES = Object.keys(ROLE_LABEL) as OrganisationRole[];
@@ -58,6 +59,8 @@ export const PERMISSION_LABEL: Record<Permission, string> = {
   'integrations:manage': 'Configure integrations',
   'billing:manage': 'Manage subscription and billing',
   'support:write': 'Raise support tickets',
+  'payments:manage': 'Record obligations, quotations and payment requests',
+  'payments:approve': 'Approve payments and refunds',
 };
 
 type Row = Invitation & { key: number };
@@ -282,7 +285,7 @@ export default function UsersPage() {
 
   const rows = useMemo(() => (members.data ?? []).filter((m) => (!role || m.role === role) && (!status || m.status === status)), [members.data, role, status]);
   const seats = (members.data ?? []).filter((m) => m.status !== 'deactivated').length;
-  const maxUsers = billing.data?.plan.maxUsers ?? null;
+  const maxUsers = billing.data ? effectiveTerms(billing.data.plan, billing.data.subscription.customTerms).includedUsers : null;
 
   const columns = useMemo<ColumnDef<OrganisationMember>[]>(
     () => [

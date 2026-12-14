@@ -3,13 +3,14 @@ import type {
   BillingOverview,
   FleetImportResult,
   ImportKind,
+  BillingPeriod,
   Invitation,
-  Invoice,
+  InvoiceLine,
   KnowledgeArticle,
   NewTicketInput,
   OnboardingState,
   PlanCode,
-  PlanConfigInput,
+  SubscriptionEventType,
   PlatformAuditEntry,
   PlatformOverview,
   RegistrationInput,
@@ -27,7 +28,8 @@ import type { AuditEvent, ComplianceRecord } from '@/types/records';
 import type { ModuleKey } from '@/types/commercial';
 import { ApiError } from '@/services/api/errors';
 import { ROLE_LABEL } from '@/constants/labels';
-import { addPeriod, ALL_MODULES, downgradeBlockers, planRank } from '@/domain/entitlements';
+import { addPeriod, ALL_MODULES, downgradeBlockers, effectiveTerms, planRank, subscriptionCharge } from '@/domain/entitlements';
+import { providersFor } from '@/domain/payments/providers';
 import { createDefaultSettings } from '@/domain/settings';
 import { parseDriverImport, parseVehicleImport } from '@/domain/fleetImport';
 import { mockDelay } from './delay';
@@ -39,7 +41,12 @@ import { integrationsOf } from './integrations.mock';
 import {
   actorName,
   assertCapacity,
+  CHENGETA_BENEFICIARY_ID,
+  ensurePaymentsData,
   hasActiveGrant,
+  invoiceBalance,
+  issueInvoice,
+  subscriptionLines,
   isPlatformSession,
   logPlatform,
   organisationOf,
@@ -121,50 +128,49 @@ export const mockOrganisationService = {
 
 function overview(orgId: string): BillingOverview {
   const p = platform();
+  ensurePaymentsData(orgId);
   const sub = subscriptionOf(orgId);
-  const pay = integrationsOf(orgId).find((i) => i.key === 'payment_gateway');
+  const plan = planOf(orgId);
+  const usage = usageOf(orgId);
+  const invoices = p.invoices.filter((i) => i.organisationId === orgId).sort((a, b) => b.issuedAt.localeCompare(a.issuedAt));
+  const outstanding: BillingOverview['outstanding'] = {};
+  for (const i of invoices) if (['issued', 'overdue', 'partially_paid', 'payment_reported'].includes(i.status)) outstanding[i.currency] = (outstanding[i.currency] ?? 0) + invoiceBalance(i);
+  const chengeta = p.beneficiaries.find((b) => b.id === CHENGETA_BENEFICIARY_ID)!;
   return clone({
     subscription: sub,
-    plan: planOf(orgId),
+    plan,
     plans: p.plans.filter((x) => x.active),
-    usage: usageOf(orgId),
-    invoices: p.invoices.filter((i) => i.organisationId === orgId).sort((a, b) => b.issuedAt.localeCompare(a.issuedAt)),
+    settings: p.commercial,
+    usage,
+    nextCharge: subscriptionCharge(plan, sub.customTerms, sub.billingPeriod, usage, p.commercial),
+    invoices,
+    creditNotes: p.creditNotes.filter((c) => c.organisationId === orgId),
+    receipts: p.receipts.filter((r) => r.organisationId === orgId),
     history: p.subscriptionEvents.filter((e) => e.organisationId === orgId).sort((a, b) => b.at.localeCompare(a.at)),
-    paymentProvider: { name: pay?.provider ?? 'Payment provider', status: pay?.status ?? 'not_configured' },
+    outstanding,
+    paymentOptions: providersFor(chengeta, p.providers, plan.currency, true).map((x) => ({ providerName: x.name, mode: x.mode, channels: x.channels })),
     manualPaymentInstructions: p.manualPaymentInstructions,
   });
 }
 
-function event(orgId: string, type: import('@/types/commercial').SubscriptionEventType, summary: string) {
+function event(orgId: string, type: SubscriptionEventType, summary: string) {
   platform().subscriptionEvents.unshift({ id: newId('sev'), organisationId: orgId, at: nowIso(), actor: actorName(), type, summary });
 }
 
-function issueInvoiceFor(orgId: string): Invoice {
+/** Prorated difference for the rest of the current period when upgrading mid-period. */
+function upgradeAdjustment(orgId: string, fromCode: PlanCode): { lines: InvoiceLine[]; priced: boolean } {
   const p = platform();
   const sub = subscriptionOf(orgId);
-  const plan = planByCode(sub.planCode);
-  if (plan.priceMinor == null || !plan.currency) throw conflict(`The ${plan.name} price has not been set. Set it under Plans before issuing invoices.`);
-  if (p.invoices.some((i) => i.organisationId === orgId && i.periodStart === sub.currentPeriodStart && i.status !== 'void')) {
-    throw conflict('An invoice already exists for the current period.');
-  }
-  p.counters.invoice += 1;
-  const issued = new Date();
-  const inv: Invoice = {
-    id: newId('inv'),
-    number: `CHG-INV-${String(p.counters.invoice).padStart(5, '0')}`,
-    organisationId: orgId,
-    planCode: plan.code,
-    planName: plan.name,
-    periodStart: sub.currentPeriodStart,
-    periodEnd: sub.currentPeriodEnd,
-    issuedAt: issued.toISOString(),
-    dueDate: new Date(issued.getTime() + 14 * 86_400_000).toISOString().slice(0, 10),
-    amountMinor: plan.priceMinor,
-    currency: plan.currency,
-    status: 'issued',
-  };
-  p.invoices.unshift(inv);
-  return inv;
+  const usage = usageOf(orgId);
+  const before = subscriptionCharge(planByCode(fromCode), sub.customTerms, sub.billingPeriod, usage, p.commercial);
+  const after = subscriptionCharge(planByCode(sub.planCode), sub.customTerms, sub.billingPeriod, usage, p.commercial);
+  if (!before.priced || !after.priced) return { lines: [], priced: false };
+  const start = new Date(sub.currentPeriodStart).getTime();
+  const end = new Date(sub.currentPeriodEnd).getTime();
+  const share = Math.max(0, Math.min(1, (end - Date.now()) / (end - start)));
+  const amount = Math.round((after.totalMinor - before.totalMinor) * share);
+  if (amount <= 0) return { lines: [], priced: true };
+  return { lines: [{ description: `Upgrade from ${planByCode(fromCode).name} to ${planByCode(sub.planCode).name} for the rest of the period (${Math.round(share * 100)}% remaining)`, quantity: 1, unitMinor: amount, amountMinor: amount }], priced: true };
 }
 
 export const mockBillingService = {
@@ -173,27 +179,41 @@ export const mockBillingService = {
     return mockDelay(overview(orgId), 200);
   },
 
-  /** Upgrades apply now; downgrades wait for the end of the period and must fit the smaller plan. */
-  async changePlan(orgId: string, planCode: PlanCode): Promise<BillingOverview> {
+  /**
+   * Upgrades apply now, with a prorated invoice for the rest of a paid period.
+   * Downgrades and billing-period changes wait for the end of the period.
+   */
+  async changePlan(orgId: string, planCode: PlanCode, period?: BillingPeriod): Promise<BillingOverview> {
     requirePermission('billing:manage');
     const sub = subscriptionOf(orgId);
     const from = planByCode(sub.planCode);
     const to = planByCode(planCode);
+    const nextPeriod = period ?? sub.billingPeriod;
     if (!to?.active) throw invalid('Choose an available plan.');
-    if (to.code === from.code) throw invalid(`You are already on ${to.name}.`);
+    if (to.code === from.code && nextPeriod === sub.billingPeriod) throw invalid(`You are already on ${to.name}, billed ${sub.billingPeriod === 'monthly' ? 'monthly' : 'annually'}.`);
     if (sub.status === 'suspended' || sub.status === 'cancelled') throw conflict('Plan changes need an active subscription or trial. Contact CHENGETA support.');
+    if (to.customAgreement && !sub.customTerms) throw conflict(`${to.name} is arranged under a custom agreement. Raise a billing ticket under Help & Support and CHENGETA will contact you.`);
     if (planRank(to.code) > planRank(from.code)) {
       sub.planCode = to.code;
-      sub.scheduledChange = null;
-      event(orgId, 'upgraded', `Upgraded from ${from.name} to ${to.name}.`);
-      audit(orgId, { entity: 'subscription', entityId: orgId, action: 'subscription_changed', summary: `upgraded the subscription from ${from.name} to ${to.name}.` });
+      sub.scheduledChange = nextPeriod !== sub.billingPeriod ? { planCode: to.code, billingPeriod: nextPeriod, effectiveAt: sub.currentPeriodEnd, requestedBy: actorName() } : null;
+      let note = '';
+      if (sub.status === 'active' || sub.status === 'past_due') {
+        const adj = upgradeAdjustment(orgId, from.code);
+        if (adj.lines.length) {
+          const inv = issueInvoice(orgId, 'subscription', adj, { period: [nowIso(), sub.currentPeriodEnd] });
+          note = ` Invoice ${inv.number} issued for the rest of the period.`;
+        }
+      }
+      event(orgId, 'upgraded', `Upgraded from ${from.name} to ${to.name}.${note}`);
+      audit(orgId, { entity: 'subscription', entityId: orgId, action: 'subscription_changed', summary: `upgraded the subscription from ${from.name} to ${to.name}.${note}` });
     } else {
-      const blockers = downgradeBlockers(to, usageOf(orgId));
+      const blockers = to.code === from.code ? [] : downgradeBlockers(to, usageOf(orgId));
       if (blockers.length) throw invalid(`You cannot move to ${to.name} yet.`, { planCode: blockers });
       const effectiveAt = sub.status === 'trialing' && sub.trialEndsAt ? sub.trialEndsAt : sub.currentPeriodEnd;
-      sub.scheduledChange = { planCode: to.code, effectiveAt, requestedBy: actorName() };
-      event(orgId, 'downgrade_scheduled', `Move from ${from.name} to ${to.name} scheduled for the end of the period.`);
-      audit(orgId, { entity: 'subscription', entityId: orgId, action: 'subscription_changed', summary: `scheduled a move from ${from.name} to ${to.name} at the end of the period.` });
+      sub.scheduledChange = { planCode: to.code, billingPeriod: nextPeriod, effectiveAt, requestedBy: actorName() };
+      const what = to.code === from.code ? `billing ${nextPeriod === 'annual' ? 'annually' : 'monthly'}` : `${to.name}${nextPeriod !== sub.billingPeriod ? ` (${nextPeriod})` : ''}`;
+      event(orgId, to.code === from.code ? 'period_changed' : 'downgrade_scheduled', `Change to ${what} scheduled for the end of the period.`);
+      audit(orgId, { entity: 'subscription', entityId: orgId, action: 'subscription_changed', summary: `scheduled a change to ${what} at the end of the period.` });
     }
     savePlatform();
     return mockDelay(overview(orgId), 350);
@@ -205,26 +225,28 @@ export const mockBillingService = {
     if (!sub.scheduledChange) throw conflict('No plan change is scheduled.');
     const to = planByCode(sub.scheduledChange.planCode);
     sub.scheduledChange = null;
-    event(orgId, 'downgrade_cancelled', `Cancelled the scheduled move to ${to.name}.`);
-    audit(orgId, { entity: 'subscription', entityId: orgId, action: 'subscription_changed', summary: `cancelled the scheduled move to ${to.name}.` });
+    event(orgId, 'downgrade_cancelled', `Cancelled the scheduled change to ${to.name}.`);
+    audit(orgId, { entity: 'subscription', entityId: orgId, action: 'subscription_changed', summary: `cancelled the scheduled change to ${to.name}.` });
     savePlatform();
     return mockDelay(overview(orgId), 250);
   },
 
-  /** Turns a trial into a paid subscription. Needs a configured price; issues the first invoice. */
-  async activate(orgId: string): Promise<BillingOverview> {
+  /** Turns a trial into a paid subscription and issues the first invoice at current prices. */
+  async activate(orgId: string, period?: BillingPeriod): Promise<BillingOverview> {
     requirePermission('billing:manage');
     const sub = subscriptionOf(orgId);
     const plan = planByCode(sub.planCode);
     if (sub.status !== 'trialing') throw conflict('Only a trial can be activated.');
-    if (plan.priceMinor == null || !plan.currency) {
-      throw conflict(`CHENGETA has not confirmed the ${plan.name} price yet, so the subscription cannot be activated. Raise a billing ticket under Help & Support.`);
+    if (period) sub.billingPeriod = period;
+    const charge = subscriptionLines(orgId);
+    if (!charge.priced) {
+      throw conflict(plan.customAgreement ? `${plan.name} needs a signed agreement before activation. CHENGETA records the agreed terms, then you can activate.` : `CHENGETA has not set the ${plan.name} price yet, so the subscription cannot be activated.`);
     }
     const start = nowIso();
-    Object.assign(sub, { status: 'active', trialEndsAt: null, currentPeriodStart: start, currentPeriodEnd: addPeriod(start, plan.billingPeriod), billingPeriod: plan.billingPeriod });
-    const inv = issueInvoiceFor(orgId);
-    event(orgId, 'activated', `${plan.name} subscription activated. Invoice ${inv.number} issued.`);
-    audit(orgId, { entity: 'subscription', entityId: orgId, action: 'subscription_changed', summary: `activated the ${plan.name} subscription.` });
+    Object.assign(sub, { status: 'active', trialEndsAt: null, currentPeriodStart: start, currentPeriodEnd: addPeriod(start, sub.billingPeriod) });
+    const inv = issueInvoice(orgId, 'subscription', charge, { at: start, period: [start, sub.currentPeriodEnd] });
+    event(orgId, 'activated', `${plan.name} subscription activated (${sub.billingPeriod}). Invoice ${inv.number} issued.`);
+    audit(orgId, { entity: 'subscription', entityId: orgId, action: 'subscription_changed', summary: `activated the ${plan.name} subscription (${sub.billingPeriod}); invoice ${inv.number} issued.` });
     savePlatform();
     return mockDelay(overview(orgId), 350);
   },
@@ -243,8 +265,8 @@ export const mockBillingService = {
   },
 
   /**
-   * Records the reference of a payment made outside the platform. It does not
-   * mark the invoice paid: CHENGETA confirms receipt first.
+   * Records the reference of a bank transfer made outside the platform. It
+   * does not mark the invoice paid: CHENGETA finance confirms receipt first.
    */
   async reportPayment(orgId: string, invoiceId: string, reference: string): Promise<BillingOverview> {
     requirePermission('billing:manage');
@@ -252,9 +274,9 @@ export const mockBillingService = {
     if (!inv) throw notFound('Invoice');
     const ref = reference.trim();
     if (ref.length < 4 || ref.length > 60) throw invalid('Enter the payment reference from your bank (4–60 characters).', { reference: ['Enter the payment reference from your bank.'] });
-    if (inv.status !== 'issued' && inv.status !== 'overdue') throw conflict('This invoice is not awaiting payment.');
+    if (!['issued', 'overdue', 'partially_paid'].includes(inv.status)) throw conflict('This invoice is not awaiting payment.');
     Object.assign(inv, { status: 'payment_reported', paymentReference: ref, paymentReportedAt: nowIso(), paymentReportedBy: actorName() });
-    audit(orgId, { entity: 'invoice', entityId: inv.id, action: 'payment_recorded', summary: `reported payment of invoice ${inv.number} with reference ${ref}. Awaiting confirmation by CHENGETA.` });
+    audit(orgId, { entity: 'invoice', entityId: inv.id, action: 'payment_recorded', summary: `reported a bank transfer for invoice ${inv.number} with reference ${ref}. Awaiting confirmation by CHENGETA.` });
     savePlatform();
     return mockDelay(overview(orgId), 300);
   },
@@ -291,6 +313,7 @@ export const mockRegistrationService = {
     if (Object.keys(errors).length) throw invalid('Check the highlighted fields.', errors);
     const plan = planByCode(input.planCode);
     if (!plan?.active) throw invalid('Choose a plan.');
+    if (plan.customAgreement) throw invalid(`${plan.name} is arranged with CHENGETA directly. Choose another plan for your trial; CHENGETA can move you to ${plan.name} once an agreement is signed.`);
 
     const id = `${REGISTERED_ORG_PREFIX}${Date.now().toString(36)}`;
     const at = nowIso();
@@ -330,7 +353,7 @@ export const mockRegistrationService = {
     p.organisations.push({ ...organisation, createdAt: at });
     p.accountStatus[id] = 'active';
     const trialEnds = new Date(Date.now() + plan.trialDays * 86_400_000).toISOString();
-    p.subscriptions[id] = { organisationId: id, planCode: plan.code, status: 'trialing', billingPeriod: plan.billingPeriod, trialEndsAt: trialEnds, currentPeriodStart: at, currentPeriodEnd: trialEnds, scheduledChange: null, cancelAtPeriodEnd: false };
+    p.subscriptions[id] = { organisationId: id, planCode: plan.code, status: 'trialing', billingPeriod: 'monthly', trialEndsAt: trialEnds, currentPeriodStart: at, currentPeriodEnd: trialEnds, scheduledChange: null, cancelAtPeriodEnd: false, customTerms: null };
     p.subscriptionEvents.unshift({ id: newId('sev'), organisationId: id, at, actor: admin.name, type: 'trial_started', summary: `${plan.name} trial started (${plan.trialDays} days).` });
     p.registeredUsers.push({ email, organisationId: id, role: 'organisation_admin', firstName: a.firstName.trim(), lastName: a.lastName.trim(), jobTitle: a.jobTitle.trim() || 'Organisation Administrator' });
     p.platformAudit.unshift({ id: newId('pla'), at, actor: admin.name, action: 'organisation_registered', organisationId: id, summary: `Registered ${organisation.name} on a ${plan.name} trial.` });
@@ -718,15 +741,15 @@ function platformOverview(): PlatformOverview {
       subscriptionStatus: sub.status,
       trialEndsAt: sub.trialEndsAt,
       vehicles: ds.vehicles.length,
-      maxVehicles: plan.maxVehicles,
+      maxVehicles: effectiveTerms(plan, sub.customTerms).includedVehicles,
       users: ds.members.filter((m) => m.status !== 'deactivated').length,
-      maxUsers: plan.maxUsers,
+      maxUsers: effectiveTerms(plan, sub.customTerms).includedUsers,
       lastActivityAt: ds.audit[0]?.at ?? null,
       modulesUsed: modulesUsed(o.id),
       openTickets: p.tickets.filter((t) => t.organisationId === o.id && !['resolved', 'closed'].includes(t.status)).length,
       integrationsConnected: ints.filter((i) => i.status === 'connected').length,
       integrationsTotal: ints.length,
-      outstandingInvoices: p.invoices.filter((i) => i.organisationId === o.id && ['issued', 'overdue', 'payment_reported'].includes(i.status)).length,
+      outstandingInvoices: p.invoices.filter((i) => i.organisationId === o.id && ['issued', 'overdue', 'payment_reported', 'partially_paid'].includes(i.status)).length,
       onboardingComplete: !ds.settings.onboarding || !!ds.settings.onboarding.completedAt,
     };
   });
@@ -742,7 +765,7 @@ function platformOverview(): PlatformOverview {
       { id: 'storage', name: 'Document storage', status: 'demonstration', detail: 'Files are not stored in demonstration mode.' },
       { id: 'email', name: 'Email delivery', status: 'not_configured', detail: 'No email provider is connected. Invitations and password resets are not sent.' },
       { id: 'scanner', name: 'Malware scanning', status: 'not_configured', detail: 'No scanner is connected. Uploads show “scan not configured”.' },
-      { id: 'payments', name: 'Payment provider', status: 'not_configured', detail: 'No payment provider is connected. Invoices are paid by bank transfer and confirmed by CHENGETA finance.' },
+      { id: 'payments', name: 'Payment providers', status: p.providers.some((x) => x.mode === 'live') ? 'ok' : 'demonstration', detail: p.providers.some((x) => x.mode === 'live') ? 'At least one provider is live.' : 'No provider is live. Only the demonstration simulator runs; no real money moves.' },
     ],
     moduleAdoption: ALL_MODULES.map((m) => ({ module: m, organisations: organisations.filter((o) => o.modulesUsed.includes(m)).length })),
     integrationStatus: keys.map((key) => {
@@ -765,73 +788,6 @@ function platformOverview(): PlatformOverview {
 export const mockPlatformService = {
   async overview(): Promise<PlatformOverview> {
     requirePlatformAdmin();
-    return mockDelay(platformOverview(), 250);
-  },
-
-  async updatePlan(code: PlanCode, input: PlanConfigInput): Promise<PlatformOverview> {
-    requirePlatformAdmin();
-    const plan = planByCode(code);
-    if (!plan) throw notFound('Plan');
-    const errors: Record<string, string[]> = {};
-    if (input.priceMinor != null && (!Number.isInteger(input.priceMinor) || input.priceMinor < 0)) errors.priceMinor = ['Enter a price of zero or more.'];
-    if (input.priceMinor != null && !input.currency) errors.currency = ['Choose the currency of the price.'];
-    for (const k of ['maxVehicles', 'maxUsers'] as const) if (input[k] != null && (!Number.isInteger(input[k]) || input[k]! < 1)) errors[k] = ['Enter a whole number of at least 1, or leave blank for no limit.'];
-    if (!Number.isInteger(input.trialDays) || input.trialDays < 0 || input.trialDays > 90) errors.trialDays = ['Enter 0–90 days.'];
-    if (!input.modules.includes('compliance_register')) errors.modules = ['Every plan includes the compliance register.'];
-    if (Object.keys(errors).length) throw invalid('Check the highlighted fields.', errors);
-    const before = { ...plan };
-    Object.assign(plan, { ...input, currency: input.priceMinor == null ? null : input.currency, modules: ALL_MODULES.filter((m) => input.modules.includes(m)), updatedAt: nowIso(), updatedBy: actorName() });
-    const priceText = (x: typeof plan) => (x.priceMinor == null ? 'not set' : `${x.currency} ${(x.priceMinor / 100).toFixed(2)}`);
-    logPlatform('plan_updated', null, `Updated ${plan.name}: price ${priceText(before)} → ${priceText(plan)}; vehicles ${before.maxVehicles ?? '∞'} → ${plan.maxVehicles ?? '∞'}; users ${before.maxUsers ?? '∞'} → ${plan.maxUsers ?? '∞'}.`);
-    savePlatform();
-    return mockDelay(platformOverview(), 300);
-  },
-
-  async setPaymentInstructions(text: string): Promise<PlatformOverview> {
-    requirePlatformAdmin();
-    const t = text.trim();
-    if (t.length > 1000) throw invalid('Keep the instructions under 1,000 characters.');
-    platform().manualPaymentInstructions = t || null;
-    logPlatform('payment_instructions_updated', null, t ? 'Updated the manual payment instructions.' : 'Cleared the manual payment instructions.');
-    savePlatform();
-    return mockDelay(platformOverview(), 200);
-  },
-
-  async issueInvoice(orgId: string): Promise<PlatformOverview> {
-    requirePlatformAdmin();
-    const sub = subscriptionOf(orgId);
-    if (sub.status === 'trialing') throw conflict('Trials are not invoiced. The customer activates the subscription first.');
-    const inv = issueInvoiceFor(orgId);
-    logPlatform('invoice_issued', orgId, `Issued ${inv.number} to ${organisationOf(orgId).name}.`);
-    savePlatform();
-    return mockDelay(platformOverview(), 300);
-  },
-
-  /** Confirms money was received (outside the platform) and issues a receipt. */
-  async confirmPayment(invoiceId: string): Promise<PlatformOverview> {
-    requirePlatformAdmin();
-    const p = platform();
-    const inv = p.invoices.find((i) => i.id === invoiceId);
-    if (!inv) throw notFound('Invoice');
-    if (inv.status === 'paid' || inv.status === 'void') throw conflict('This invoice is already settled or void.');
-    p.counters.receipt += 1;
-    Object.assign(inv, { status: 'paid', paidAt: nowIso(), confirmedBy: actorName(), receiptNumber: `CHG-RCT-${String(p.counters.receipt).padStart(5, '0')}` });
-    const sub = subscriptionOf(inv.organisationId);
-    if (sub.status === 'past_due' && !p.invoices.some((i) => i.organisationId === inv.organisationId && i.status === 'overdue')) sub.status = 'active';
-    logPlatform('payment_confirmed', inv.organisationId, `Confirmed payment of ${inv.number}${inv.paymentReference ? ` (reference ${inv.paymentReference})` : ''}; receipt ${inv.receiptNumber}.`);
-    savePlatform();
-    return mockDelay(platformOverview(), 300);
-  },
-
-  async voidInvoice(invoiceId: string, reason: string): Promise<PlatformOverview> {
-    requirePlatformAdmin();
-    const inv = platform().invoices.find((i) => i.id === invoiceId);
-    if (!inv) throw notFound('Invoice');
-    if (inv.status === 'paid' || inv.status === 'void') throw conflict('A paid or void invoice cannot be voided.');
-    if (reason.trim().length < 5) throw invalid('Give a reason.', { reason: ['Give a reason.'] });
-    Object.assign(inv, { status: 'void', voidReason: reason.trim() });
-    logPlatform('invoice_voided', inv.organisationId, `Voided ${inv.number}: ${reason.trim()}.`);
-    savePlatform();
     return mockDelay(platformOverview(), 250);
   },
 

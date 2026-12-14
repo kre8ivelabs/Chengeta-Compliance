@@ -1,5 +1,5 @@
 import type { BadgeTone } from '@/components/ui/Badge';
-import type { AccountStatus, InvoiceStatus, SubscriptionStatus, TicketCategory, TicketPriority, TicketStatus } from '@/types/commercial';
+import type { AccountStatus, InvoiceKind, InvoiceStatus, SubscriptionStatus, TicketCategory, TicketPriority, TicketStatus } from '@/types/commercial';
 
 export const SUBSCRIPTION_STATUS_LABEL: Record<SubscriptionStatus, string> = {
   trialing: 'Trial',
@@ -17,6 +17,8 @@ export const SUBSCRIPTION_STATUS_TONE: Record<SubscriptionStatus, BadgeTone> = {
 };
 
 export const INVOICE_STATUS_LABEL: Record<InvoiceStatus, string> = {
+  draft: 'Draft',
+  partially_paid: 'Part paid',
   issued: 'Awaiting payment',
   payment_reported: 'Payment reported — awaiting confirmation',
   paid: 'Paid',
@@ -24,11 +26,22 @@ export const INVOICE_STATUS_LABEL: Record<InvoiceStatus, string> = {
   void: 'Void',
 };
 export const INVOICE_STATUS_TONE: Record<InvoiceStatus, BadgeTone> = {
+  draft: 'neutral',
+  partially_paid: 'warning',
   issued: 'brand',
   payment_reported: 'warning',
   paid: 'success',
   overdue: 'danger',
   void: 'neutral',
+};
+
+export const INVOICE_KIND_LABEL: Record<InvoiceKind, string> = {
+  subscription: 'Subscription',
+  renewal: 'Subscription renewal',
+  onboarding: 'Onboarding',
+  training: 'Training',
+  integration: 'Integration work',
+  service: 'Additional service',
 };
 
 export const ACCOUNT_STATUS_LABEL: Record<AccountStatus, string> = { active: 'Active', suspended: 'Suspended' };

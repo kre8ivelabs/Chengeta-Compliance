@@ -154,7 +154,11 @@ export type AuditAction =
   | 'support_access_requested'
   | 'support_access_granted'
   | 'support_access_revoked'
-  | 'support_access_used';
+  | 'support_access_used'
+  | 'approved'
+  | 'payment_initiated'
+  | 'payment_confirmed'
+  | 'refund_requested';
 
 export type AuditEntity =
   | 'vehicle'
@@ -175,7 +179,11 @@ export type AuditEntity =
   | 'report'
   | 'workflow'
   | 'exchange_rate'
-  | 'organisation';
+  | 'organisation'
+  | 'obligation'
+  | 'quotation'
+  | 'payment'
+  | 'refund';
 
 export interface AuditEvent {
   id: string;

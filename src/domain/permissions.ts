@@ -24,7 +24,11 @@ export type Permission =
   | 'users:manage'
   | 'integrations:manage'
   | 'billing:manage'
-  | 'support:write';
+  | 'support:write'
+  /** Record obligations, build quotations and raise payment requests. */
+  | 'payments:manage'
+  /** Approve payment requests and refunds within the organisation's approval policy. */
+  | 'payments:approve';
 
 export const ALL_PERMISSIONS: readonly Permission[] = [
   'vehicles:write',
@@ -46,14 +50,16 @@ export const ALL_PERMISSIONS: readonly Permission[] = [
   'integrations:manage',
   'billing:manage',
   'support:write',
+  'payments:manage',
+  'payments:approve',
 ];
 
 export const ROLE_PERMISSIONS: Record<OrganisationRole, readonly Permission[]> = {
   organisation_admin: ALL_PERMISSIONS,
-  compliance_manager: ['compliance:update', 'compliance:verify', 'documents:upload', 'alerts:manage', 'insurance:write', 'inspections:write', 'reports:export', 'audit:read', 'support:write'],
+  compliance_manager: ['compliance:update', 'compliance:verify', 'documents:upload', 'alerts:manage', 'insurance:write', 'inspections:write', 'reports:export', 'audit:read', 'support:write', 'payments:manage'],
   fleet_manager: ['vehicles:write', 'drivers:write', 'drivers:assign', 'compliance:update', 'documents:upload', 'alerts:manage', 'inspections:write', 'tolls:write', 'reports:export', 'support:write'],
   operations_manager: ['vehicles:write', 'drivers:assign', 'documents:upload', 'alerts:manage', 'inspections:write', 'tolls:write', 'reports:export', 'support:write'],
-  finance_officer: ['documents:upload', 'insurance:write', 'tolls:write', 'finance:write', 'reports:export', 'billing:manage', 'support:write'],
+  finance_officer: ['documents:upload', 'insurance:write', 'tolls:write', 'finance:write', 'reports:export', 'billing:manage', 'support:write', 'payments:manage', 'payments:approve'],
   auditor: ['reports:export', 'audit:read'],
 };
 

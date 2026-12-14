@@ -1,6 +1,7 @@
 import type { Currency } from './compliance';
 import type { OrganisationRole } from './auth';
 import type { IntegrationStatus } from './integrations';
+import type { PaymentChannel, ProviderMode } from './payments';
 import type { Industry } from './settings';
 import type { FleetSize, Organisation } from './organisation';
 
@@ -19,32 +20,104 @@ export type ModuleKey =
   | 'integrations'
   | 'api_access';
 
-export type PlanCode = 'starter' | 'professional' | 'enterprise' | 'corporate';
+export type PlanCode = 'starter' | 'professional' | 'business' | 'enterprise';
 export type BillingPeriod = 'monthly' | 'annual';
 
 /**
- * A commercial plan. Prices are configured by CHENGETA staff in Platform
- * Administration and are null until set: no price is written in code.
+ * A commercial plan. Every figure is configuration held by CHENGETA and edited
+ * in Platform Administration; the defaults are initial proposals. Each change
+ * creates a new version, and invoices keep the figures they were issued with.
  */
 export interface PlanConfig {
   code: PlanCode;
   name: string;
   description: string;
-  /** Minor units (cents). Null until CHENGETA sets the price. */
-  priceMinor: number | null;
-  currency: Currency | null;
-  billingPeriod: BillingPeriod;
-  /** Null means no limit. */
-  maxVehicles: number | null;
-  maxUsers: number | null;
+  /** Currency the plan is priced in. */
+  currency: Currency;
+  /** Minor units (cents) per month. Null for custom-agreement plans or when not yet set. */
+  monthlyPriceMinor: number | null;
+  /**
+   * Minor units per year. Null means "12 × monthly less the annual discount"
+   * from the commercial settings.
+   */
+  annualPriceMinor: number | null;
+  /** Vehicles included in the price. Null means no limit. */
+  includedVehicles: number | null;
+  /** Users included. Null means no limit. Users beyond this cannot be added. */
+  includedUsers: number | null;
+  /**
+   * Monthly charge per vehicle above the included number, in minor units.
+   * Null means extra vehicles are not available: the included number is a hard limit.
+   */
+  additionalVehicleMinor: number | null;
+  /** Priced per customer under a signed agreement (Enterprise). */
+  customAgreement: boolean;
+  /** Modules the plan includes. */
   modules: ModuleKey[];
+  /** Short statements of what the plan does not include, shown on the plan card. */
+  restrictions: string[];
   trialDays: number;
   active: boolean;
+  /** Increases with every change. Invoices record the version they used. */
+  version: number;
   updatedAt: string;
   updatedBy: string;
 }
 
-export type PlanConfigInput = Pick<PlanConfig, 'priceMinor' | 'currency' | 'billingPeriod' | 'maxVehicles' | 'maxUsers' | 'modules' | 'trialDays' | 'active'>;
+export type PlanConfigInput = Pick<
+  PlanConfig,
+  'name' | 'description' | 'monthlyPriceMinor' | 'annualPriceMinor' | 'includedVehicles' | 'includedUsers' | 'additionalVehicleMinor' | 'modules' | 'restrictions' | 'trialDays' | 'active'
+>;
+
+/** A one-off or recurring CHENGETA service with a configured price (onboarding, training, integration work…). */
+export type ServiceKind = 'onboarding' | 'training' | 'integration' | 'service';
+
+export interface ServiceFee {
+  code: string;
+  kind: ServiceKind;
+  name: string;
+  /** Null until CHENGETA sets the price; such a fee cannot be invoiced. */
+  amountMinor: number | null;
+  currency: Currency;
+  unit: 'once' | 'per_session' | 'per_day' | 'per_vehicle';
+  active: boolean;
+}
+
+/** Platform-wide commercial settings. */
+export interface CommercialSettings {
+  /** Discount on annual subscriptions, in percent. Initially 10. */
+  annualDiscountPercent: number;
+  /** Days between invoice issue and due date. */
+  paymentTermsDays: number;
+  serviceFees: ServiceFee[];
+  version: number;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+/** A recorded change to a plan or commercial setting. Kept forever. */
+export interface PricingChange {
+  id: string;
+  at: string;
+  actor: string;
+  subject: string;
+  version: number;
+  changes: { field: string; from: string; to: string }[];
+}
+
+/** Terms agreed with one customer (Enterprise, or a negotiated discount). */
+export interface CustomTerms {
+  agreementReference: string;
+  monthlyPriceMinor: number | null;
+  annualPriceMinor: number | null;
+  includedVehicles: number | null;
+  includedUsers: number | null;
+  additionalVehicleMinor: number | null;
+  /** Percentage discount on subscription charges. */
+  discountPercent: number;
+  agreedBy: string;
+  agreedAt: string;
+}
 
 // ---------------- Subscriptions ----------------
 
@@ -59,8 +132,9 @@ export interface Subscription {
   currentPeriodStart: string;
   currentPeriodEnd: string;
   /** Downgrades take effect at the end of the period. */
-  scheduledChange: { planCode: PlanCode; effectiveAt: string; requestedBy: string } | null;
+  scheduledChange: { planCode: PlanCode; billingPeriod: BillingPeriod; effectiveAt: string; requestedBy: string } | null;
   cancelAtPeriodEnd: boolean;
+  customTerms: CustomTerms | null;
 }
 
 export type SubscriptionEventType =
@@ -71,10 +145,12 @@ export type SubscriptionEventType =
   | 'downgraded'
   | 'activated'
   | 'renewed'
+  | 'period_changed'
   | 'cancellation_scheduled'
   | 'cancellation_withdrawn'
   | 'suspended'
-  | 'reactivated';
+  | 'reactivated'
+  | 'terms_changed';
 
 export interface SubscriptionEvent {
   id: string;
@@ -85,37 +161,87 @@ export interface SubscriptionEvent {
   summary: string;
 }
 
-// ---------------- Billing ----------------
+// ---------------- CHENGETA billing ----------------
 
 /**
- * Invoices are requests for payment to CHENGETA. Payment happens outside the
- * platform (bank transfer, or an authorised payment provider once connected).
- * CHENGETA never holds customer funds; there is no wallet or stored balance.
+ * Invoices from CHENGETA TECHNOLOGIES for its own services. They are kept
+ * apart from third-party compliance obligations, which are owed to
+ * authorities, insurers and toll operators and never appear on these invoices.
  */
-export type InvoiceStatus = 'issued' | 'payment_reported' | 'paid' | 'overdue' | 'void';
+export type InvoiceKind = 'subscription' | 'renewal' | 'onboarding' | 'training' | 'integration' | 'service';
+export type InvoiceStatus = 'draft' | 'issued' | 'partially_paid' | 'payment_reported' | 'paid' | 'overdue' | 'void';
+
+export interface InvoiceLine {
+  description: string;
+  quantity: number;
+  unitMinor: number;
+  /** Negative for discounts. */
+  amountMinor: number;
+}
 
 export interface Invoice {
   id: string;
   number: string;
   organisationId: string;
-  planCode: PlanCode;
-  planName: string;
-  periodStart: string;
-  periodEnd: string;
+  kind: InvoiceKind;
+  planCode: PlanCode | null;
+  planName: string | null;
+  /** Plan or settings version the prices came from. */
+  pricingVersion: number | null;
+  periodStart: string | null;
+  periodEnd: string | null;
   issuedAt: string;
   dueDate: string;
-  amountMinor: number;
+  lines: InvoiceLine[];
+  subtotalMinor: number;
+  totalMinor: number;
   currency: Currency;
+  /** Confirmed payments less refunds. */
+  paidMinor: number;
+  /** Credit notes applied. */
+  creditedMinor: number;
   status: InvoiceStatus;
-  /** Reference the customer quoted on their bank transfer. */
+  /** Reference the customer quoted on a bank transfer, awaiting confirmation. */
   paymentReference?: string;
   paymentReportedAt?: string;
   paymentReportedBy?: string;
-  /** Set when CHENGETA finance confirms the money arrived. */
   paidAt?: string;
-  confirmedBy?: string;
-  receiptNumber?: string;
   voidReason?: string;
+  /** Hosted payment link, when a payment provider is configured. */
+  paymentRequestId?: string;
+}
+
+export interface CreditNote {
+  id: string;
+  number: string;
+  organisationId: string;
+  invoiceId: string;
+  invoiceNumber: string;
+  amountMinor: number;
+  currency: Currency;
+  reason: string;
+  issuedAt: string;
+  issuedBy: string;
+}
+
+export interface Receipt {
+  id: string;
+  number: string;
+  organisationId: string;
+  /** What was paid: a CHENGETA invoice or a compliance payment request. */
+  subject: 'invoice' | 'payment_request';
+  subjectId: string;
+  subjectNumber: string;
+  beneficiaryName: string;
+  amountMinor: number;
+  currency: Currency;
+  channel: string;
+  providerReference: string | null;
+  paymentReference: string;
+  issuedAt: string;
+  confirmedBy: string;
+  /** How the payment was confirmed. Receipts exist only for confirmed payments. */
+  confirmation: 'provider_webhook' | 'provider_status_lookup' | 'manual_confirmation';
 }
 
 export interface Usage {
@@ -123,15 +249,32 @@ export interface Usage {
   users: number;
 }
 
+/** Charges for a subscription period, worked out from configuration. */
+export interface SubscriptionCharge {
+  period: BillingPeriod;
+  currency: Currency;
+  lines: InvoiceLine[];
+  totalMinor: number;
+  /** False when the price is not set (custom agreement pending, or unconfigured). */
+  priced: boolean;
+}
+
 export interface BillingOverview {
   subscription: Subscription;
   plan: PlanConfig;
   plans: PlanConfig[];
+  settings: CommercialSettings;
   usage: Usage;
+  /** What the next period would cost at today's usage and prices. */
+  nextCharge: SubscriptionCharge;
   invoices: Invoice[];
+  creditNotes: CreditNote[];
+  receipts: Receipt[];
   history: SubscriptionEvent[];
-  /** Status of the payment-provider integration. Null when the module is not included. */
-  paymentProvider: { name: string; status: IntegrationStatus };
+  /** Outstanding CHENGETA balance per currency (issued, overdue and part-paid invoices). */
+  outstanding: Partial<Record<Currency, number>>;
+  /** Payment channels that can be used for CHENGETA invoices right now. */
+  paymentOptions: { providerName: string; mode: ProviderMode; channels: PaymentChannel[] }[];
   /** Bank details for manual payment, as configured by CHENGETA. Null until configured. */
   manualPaymentInstructions: string | null;
 }

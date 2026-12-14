@@ -42,6 +42,10 @@ const ENTITY_LABEL: Record<AuditEntity, string> = {
   workflow: 'Workflow',
   exchange_rate: 'Exchange rate',
   organisation: 'Organisation',
+  obligation: 'Obligation',
+  quotation: 'Quotation',
+  payment: 'Payment',
+  refund: 'Refund',
 };
 
 const ACTION_LABEL: Record<AuditAction, string> = {
@@ -74,6 +78,10 @@ const ACTION_LABEL: Record<AuditAction, string> = {
   support_access_granted: 'Support access granted',
   support_access_revoked: 'Support access revoked',
   support_access_used: 'Support access used',
+  approved: 'Approved',
+  payment_initiated: 'Payment started',
+  payment_confirmed: 'Payment confirmed',
+  refund_requested: 'Refund requested',
 };
 
 const SUPPORT_ACTIONS = new Set<AuditAction>(['support_access_granted', 'support_access_requested', 'support_access_revoked', 'support_access_used']);

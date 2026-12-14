@@ -32,9 +32,9 @@ const qs = (o: object) => {
 export type BillingService = Svc<typeof mockBillingService>;
 const httpBillingService: BillingService = {
   overview: () => data(apiClient.get('/billing')),
-  changePlan: (_o, planCode) => data(apiClient.post('/billing/plan-change', { planCode })),
+  changePlan: (_o, planCode, billingPeriod) => data(apiClient.post('/billing/plan-change', { planCode, billingPeriod })),
   cancelScheduledChange: () => data(apiClient.delete('/billing/plan-change')),
-  activate: () => data(apiClient.post('/billing/activate')),
+  activate: (_o, billingPeriod) => data(apiClient.post('/billing/activate', { billingPeriod })),
   setCancelAtPeriodEnd: (_o, cancel) => data(apiClient.post('/billing/cancellation', { cancel })),
   reportPayment: (_o, id, reference) => data(apiClient.post(`/billing/invoices/${encodeURIComponent(id)}/payment-reference`, { reference })),
 };
@@ -86,11 +86,6 @@ const httpSupportAccessService: SupportAccessService = {
 export type PlatformService = Svc<typeof mockPlatformService>;
 const httpPlatformService: PlatformService = {
   overview: () => data(apiClient.get('/platform/overview')),
-  updatePlan: (code, input) => data(apiClient.put(`/platform/plans/${code}`, input)),
-  setPaymentInstructions: (text) => data(apiClient.put('/platform/payment-instructions', { text })),
-  issueInvoice: (orgId) => data(apiClient.post(`/platform/organisations/${encodeURIComponent(orgId)}/invoices`)),
-  confirmPayment: (id) => data(apiClient.post(`/platform/invoices/${encodeURIComponent(id)}/confirm-payment`)),
-  voidInvoice: (id, reason) => data(apiClient.post(`/platform/invoices/${encodeURIComponent(id)}/void`, { reason })),
   setAccountStatus: (orgId, status, reason) => data(apiClient.post(`/platform/organisations/${encodeURIComponent(orgId)}/status`, { status, reason })),
   tickets: () => data(apiClient.get('/platform/support/tickets')),
   updateTicket: (id, patch) => data(apiClient.patch(`/platform/support/tickets/${encodeURIComponent(id)}`, patch)),
