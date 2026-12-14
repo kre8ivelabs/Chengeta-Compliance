@@ -83,7 +83,7 @@ export function Sidebar({ variant = 'desktop' }: SidebarProps) {
       </div>
 
       <div className="shrink-0 border-y border-white/10">
-        <OrganisationSwitcher collapsed={collapsed} />
+        {(current || !isPlatformAdmin) && <OrganisationSwitcher collapsed={collapsed} />}
       </div>
 
       {/* Navigation */}
@@ -219,7 +219,7 @@ export function Sidebar({ variant = 'desktop' }: SidebarProps) {
                 <span className="flex min-w-0 items-center gap-2 pr-3">
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-xs font-medium">{fullName}</span>
-                    <span className="block truncate text-[0.625rem] text-white/65">{user ? ROLE_LABEL[user.role] : ''}</span>
+                    <span className="block truncate text-[0.625rem] text-white/65">{user ? (isPlatformAdmin && !current ? 'CHENGETA platform staff' : ROLE_LABEL[user.role]) : ''}</span>
                   </span>
                   <Settings className="h-4 w-4 shrink-0 text-white/70" aria-hidden />
                 </span>

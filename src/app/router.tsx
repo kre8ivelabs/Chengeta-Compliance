@@ -44,6 +44,7 @@ const OrganisationSettingsPage = lazy(() => import('@/features/admin/Organisatio
 const UsersPage = lazy(() => import('@/features/admin/UsersPage'));
 const BillingPage = lazy(() => import('@/features/admin/BillingPage'));
 const AuditLogPage = lazy(() => import('@/features/admin/AuditLogPage'));
+const PlatformPage = lazy(() => import('@/features/platform/PlatformPage'));
 const NotFoundPage = lazy(() => import('@/features/errors/NotFoundPage'));
 
 const standalone = (node: ReactNode) => <Suspense fallback={<FullScreenLoader />}>{node}</Suspense>;
@@ -71,6 +72,7 @@ const DELIVERED = new Set<string>([
   ROUTES.users,
   ROUTES.audit,
   ROUTES.billing,
+  ROUTES.platform,
 ]);
 
 const plannedModuleRoutes = ALL_NAV_ITEMS.filter((i) => !DELIVERED.has(i.path)).map((item) => ({
@@ -118,6 +120,14 @@ export const router = createBrowserRouter([
               { path: ROUTES.inspections, element: <InspectionsPage /> },
               { path: ROUTES.documents, element: <DocumentsPage /> },
               { path: ROUTES.integrations, element: <IntegrationsPage /> },
+              {
+                path: ROUTES.platform,
+                element: (
+                  <RequirePlatformAdmin>
+                    <PlatformPage />
+                  </RequirePlatformAdmin>
+                ),
+              },
               { path: ROUTES.intelligence, element: <IntelligencePage /> },
               { path: ROUTES.finance, element: <FinancePage /> },
               { path: ROUTES.payments, element: <PaymentsCentrePage /> },
