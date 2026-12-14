@@ -13,6 +13,8 @@ import { StatusBadge } from '@/components/ui/StatusBadge';
 import { useToast } from '@/components/feedback/ToastProvider';
 import { useDocumentUploads } from '@/hooks/useDocumentUploads';
 import { useCreateRecord, useUpdateRecord } from '@/hooks/useFleetQueries';
+import { useSettings } from '@/hooks/useOperationsQueries';
+import { CURRENCIES } from '@/types/compliance';
 import { SUGGESTED_ISSUER } from '@/constants/requirements';
 import { usePermission } from '@/hooks/usePermission';
 import { COMPLIANCE_CATEGORY_LABEL, INSPECTION_OUTCOME_LABEL, PAYMENT_STATUS_LABEL } from '@/constants/labels';
@@ -64,6 +66,8 @@ export function UpdateRecordModal({ target, subjectLabel, onClose }: UpdateRecor
   const form = useForm<RecordUpdateValues>({ resolver: zodResolver(recordUpdateSchema) });
   const { register, handleSubmit, reset, control, setError, formState } = form;
   const mode = useWatch({ control, name: 'mode' });
+  const permitCategoryId = useWatch({ control, name: 'permitCategoryId' });
+  const settings = useSettings();
 
   const targetKey = target ? (target.record ? target.record.id : `${target.category}:${target.vehicleId ?? target.driverId}`) : null;
   useEffect(() => {
@@ -83,6 +87,14 @@ export function UpdateRecordModal({ target, subjectLabel, onClose }: UpdateRecor
   };
 
   const onSubmit = handleSubmit(async (values) => {
+    if (category === 'permit') {
+      const pc = settings.data?.permitCategories.find((c) => c.id === values.permitCategoryId);
+      if (!pc) {
+        setError('permitCategoryId', { message: 'Choose the permit category.' });
+        return;
+      }
+      values = { ...values, permitType: pc.name };
+    }
     let documentIds: string[] = [];
     try {
       if (uploads.items.length) {
@@ -209,17 +221,7 @@ export function UpdateRecordModal({ target, subjectLabel, onClose }: UpdateRecor
             {field('broker', 'Broker')}
             {field('policyNumber', 'Policy number')}
             {field('coverType', 'Cover type')}
-            {field('premium', 'Premium (USD)', { placeholder: '0.00' })}
-            <FormField label="Payment status">
-              {(ids) => (
-                <Select
-                  id={ids.id}
-                  placeholder="Not recorded"
-                  options={Object.entries(PAYMENT_STATUS_LABEL).map(([value, l]) => ({ value, label: l }))}
-                  {...register('paymentStatus')}
-                />
-              )}
-            </FormField>
+            {field('premium', 'Premium', { placeholder: '0.00', hint: 'In the currency selected below.' })}
           </div>
         )}
         {category === 'roadworthiness' && (
@@ -237,11 +239,37 @@ export function UpdateRecordModal({ target, subjectLabel, onClose }: UpdateRecor
             {field('testingStation', 'Testing station')}
           </div>
         )}
-        {category === 'permit' && <div className="grid gap-4 sm:grid-cols-2">{field('permitType', 'Permit type')}</div>}
+        {category === 'permit' && (
+          <div className="grid gap-4 sm:grid-cols-2">
+            <FormField label="Permit category" required hint="Categories are managed under Permits & Regulatory." error={err.permitCategoryId?.message}>
+              {(ids) => (
+                <Select
+                  id={ids.id}
+                  placeholder="Choose a category"
+                  options={(settings.data?.permitCategories ?? []).filter((c) => c.active || c.id === permitCategoryId).map((c) => ({ value: c.id, label: c.name }))}
+                  {...register('permitCategoryId')}
+                />
+              )}
+            </FormField>
+          </div>
+        )}
 
         <div className="grid gap-4 sm:grid-cols-2">
-          {field('amount', 'Amount paid (USD)', { placeholder: '0.00', hint: 'Recorded for reporting. Payment is made with the provider.' })}
+          {field('amount', 'Amount paid', { placeholder: '0.00', hint: 'Recorded for reporting. Payment is made with the provider.' })}
+          <FormField label="Currency" hint="Amounts are kept in the currency paid and never converted.">
+            {(ids) => <Select id={ids.id} options={CURRENCIES.map((c) => ({ value: c, label: c === 'USD' ? 'US dollar (USD)' : 'Zimbabwe Gold (ZWG)' }))} {...register('currency')} />}
+          </FormField>
           {field('paymentReference', 'Payment or receipt reference')}
+          <FormField label="Payment status">
+            {(ids) => (
+              <Select
+                id={ids.id}
+                placeholder="Not recorded"
+                options={Object.entries(PAYMENT_STATUS_LABEL).map(([value, l]) => ({ value, label: l }))}
+                {...register('paymentStatus')}
+              />
+            )}
+          </FormField>
         </div>
 
         <div>

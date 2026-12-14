@@ -14,6 +14,8 @@ export interface RecordDetails {
   inspectionOutcome?: InspectionOutcome;
   testingStation?: string;
   permitType?: string;
+  /** Organisation permit category id (settings.permitCategories). */
+  permitCategoryId?: string;
   amount?: number;
   paymentReference?: string;
   /** Currency of premium and amount. Amounts in different currencies are never added together. */

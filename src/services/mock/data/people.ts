@@ -25,3 +25,6 @@ export const DEPARTMENTS = [
 ] as const;
 
 export const BRANCHES = ['Harare', 'Bulawayo', 'Mutare', 'Gweru', 'Beitbridge'] as const;
+
+export const INSURERS = ['Highveld General Insurance (Demo)', 'Mosi Assurance (Demo)', 'Kariba Mutual Insurance (Demo)'];
+export const BROKERS = ['Msasa Risk Brokers (Demo)', 'Granite Insurance Brokers (Demo)', 'Direct — no broker'];

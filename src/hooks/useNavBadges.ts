@@ -1,10 +1,8 @@
-import { useDashboardSummary } from '@/features/dashboard/hooks/useDashboardSummary';
-import { DEFAULT_DASHBOARD_PERIOD } from '@/features/dashboard/constants';
+import { useAlertSummary } from './useOperationsQueries';
 
-/** Counts shown against sidebar items. Shares the dashboard query cache. */
+/** Counts shown against sidebar items: critical alerts from the alert centre. */
 export function useNavBadges(): Record<string, number> {
-  const { data } = useDashboardSummary(DEFAULT_DASHBOARD_PERIOD);
+  const { data } = useAlertSummary();
   if (!data) return {};
-  const overdue = data.kpis.find((k) => k.id === 'overdue')?.value ?? 0;
-  return { renewals: overdue };
+  return { renewals: data.critical };
 }

@@ -36,7 +36,7 @@ function describe(e: AuditEvent, subject: string, perspective: 'vehicle' | 'driv
     if (perspective === 'driver' && e.vehicleLabel) return `${verb} ${subject} ${link} ${e.vehicleLabel}`;
     if (perspective === 'vehicle' && e.driverLabel) return `${verb} ${e.driverLabel} ${link} ${subject}`;
   }
-  if (e.summary.endsWith(':')) return e.summary.slice(0, -1);
+  if (e.summary.endsWith(':') || e.summary.endsWith('.')) return e.summary.slice(0, -1);
   return `${e.summary} ${subject}`;
 }
 

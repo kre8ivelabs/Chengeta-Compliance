@@ -24,6 +24,13 @@ const ComplianceProfilesPage = lazy(() => import('@/features/compliance/pages/Co
 const ComplianceProfileDetailPage = lazy(() => import('@/features/compliance/pages/ComplianceProfileDetailPage'));
 const DriversPage = lazy(() => import('@/features/drivers/pages/DriversPage'));
 const DriverProfilePage = lazy(() => import('@/features/drivers/pages/DriverProfilePage'));
+const ZinaraPage = lazy(() => import('@/features/operations/pages/ZinaraPage'));
+const PermitsPage = lazy(() => import('@/features/operations/pages/PermitsPage'));
+const RenewalsPage = lazy(() => import('@/features/operations/pages/RenewalsPage'));
+const InsurancePage = lazy(() => import('@/features/operations/pages/InsurancePage'));
+const TollsPage = lazy(() => import('@/features/operations/pages/TollsPage'));
+const InspectionsPage = lazy(() => import('@/features/operations/pages/InspectionsPage'));
+const DocumentsPage = lazy(() => import('@/features/documents/pages/DocumentsPage'));
 const NotificationsPage = lazy(() => import('@/features/notifications/NotificationsPage'));
 const ProfilePage = lazy(() => import('@/features/account/ProfilePage'));
 const NotFoundPage = lazy(() => import('@/features/errors/NotFoundPage'));
@@ -31,7 +38,19 @@ const NotFoundPage = lazy(() => import('@/features/errors/NotFoundPage'));
 const standalone = (node: ReactNode) => <Suspense fallback={<FullScreenLoader />}>{node}</Suspense>;
 
 /** Modules delivered so far. Everything else in the navigation renders its planned-scope page. */
-const DELIVERED = new Set<string>([ROUTES.dashboard, ROUTES.vehicles, ROUTES.complianceProfiles, ROUTES.drivers]);
+const DELIVERED = new Set<string>([
+  ROUTES.dashboard,
+  ROUTES.vehicles,
+  ROUTES.complianceProfiles,
+  ROUTES.drivers,
+  ROUTES.zinara,
+  ROUTES.permits,
+  ROUTES.renewals,
+  ROUTES.insurance,
+  ROUTES.tolls,
+  ROUTES.inspections,
+  ROUTES.documents,
+]);
 
 const plannedModuleRoutes = ALL_NAV_ITEMS.filter((i) => !DELIVERED.has(i.path)).map((item) => ({
   path: item.path,
@@ -70,6 +89,13 @@ export const router = createBrowserRouter([
               { path: `${ROUTES.complianceProfiles}/:vehicleId`, element: <ComplianceProfileDetailPage /> },
               { path: ROUTES.drivers, element: <DriversPage /> },
               { path: `${ROUTES.drivers}/:driverId`, element: <DriverProfilePage /> },
+              { path: ROUTES.zinara, element: <ZinaraPage /> },
+              { path: ROUTES.permits, element: <PermitsPage /> },
+              { path: ROUTES.renewals, element: <RenewalsPage /> },
+              { path: ROUTES.insurance, element: <InsurancePage /> },
+              { path: ROUTES.tolls, element: <TollsPage /> },
+              { path: ROUTES.inspections, element: <InspectionsPage /> },
+              { path: ROUTES.documents, element: <DocumentsPage /> },
               ...plannedModuleRoutes,
               { path: ROUTES.notifications, element: <NotificationsPage /> },
               { path: ROUTES.profile, element: <ProfilePage /> },

@@ -4,7 +4,6 @@ import type { ReminderStage } from './compliance/status';
 
 export type AlertKind =
   | 'renewal_due'
-  | 'expired'
   | 'missing_requirement'
   | 'missing_document'
   | 'pending_verification'
@@ -78,7 +77,6 @@ export interface AutomationRule {
 
 export const ALERT_KINDS: readonly AlertKind[] = [
   'renewal_due',
-  'expired',
   'missing_requirement',
   'missing_document',
   'pending_verification',
@@ -89,8 +87,8 @@ export const ALERT_KINDS: readonly AlertKind[] = [
 ];
 
 export const DEFAULT_AUTOMATION_RULES: AutomationRule[] = [
-  { kind: 'renewal_due', enabled: true, priority: null, assigneeRole: 'compliance_manager', escalateAfterDays: 7, channels: ['in_app', 'email'] },
-  { kind: 'expired', enabled: true, priority: null, assigneeRole: 'compliance_manager', escalateAfterDays: 2, channels: ['in_app', 'email', 'sms'] },
+  // One alert per record moves through every reminder stage, including after expiry, so expiry never creates a second alert.
+  { kind: 'renewal_due', enabled: true, priority: null, assigneeRole: 'compliance_manager', escalateAfterDays: 7, channels: ['in_app', 'email', 'sms'] },
   { kind: 'missing_requirement', enabled: true, priority: null, assigneeRole: 'fleet_manager', escalateAfterDays: 3, channels: ['in_app', 'email'] },
   { kind: 'missing_document', enabled: true, priority: null, assigneeRole: 'fleet_manager', escalateAfterDays: null, channels: ['in_app'] },
   { kind: 'pending_verification', enabled: true, priority: null, assigneeRole: 'compliance_manager', escalateAfterDays: 5, channels: ['in_app'] },
@@ -106,7 +104,6 @@ export function alertKey(kind: AlertKind, sourceId: string): string {
 
 export function defaultPriority(c: Pick<AlertCandidate, 'kind' | 'stage'>): AlertPriority {
   switch (c.kind) {
-    case 'expired':
     case 'missing_requirement':
       return 'critical';
     case 'rejected_document':

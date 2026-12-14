@@ -19,7 +19,8 @@ import { INSPECTION_OUTCOME_LABEL, PAYMENT_STATUS_LABEL, VERIFICATION_LABEL } fr
 import type { ComplianceCategory } from '@/types/compliance';
 import type { SubjectEvaluation, VehicleSummary } from '@/types/fleet';
 import type { AuditEvent, ComplianceRecordView } from '@/types/records';
-import { formatCurrency, formatDate, formatDateTime } from '@/utils/format';
+import { formatDate, formatDateTime } from '@/utils/format';
+import { formatMoney } from '@/domain/money';
 import { CategoryRecordsTab } from './CategoryRecordsTab';
 
 interface TabProps {
@@ -149,11 +150,12 @@ export function ComplianceTab({ vehicle, records, required, evaluation, onUpdate
   );
 }
 
-const money = (n?: number) => (n != null ? formatCurrency(n) : '');
+/** Amounts are shown in the currency they were paid in; currencies are never converted. */
+const money = (n: number | undefined, r: ComplianceRecordView) => (n != null ? formatMoney({ amount: n, currency: r.details.currency ?? 'USD' }) : '');
 
 const INSURANCE_HISTORY: ColumnDef<ComplianceRecordView>[] = [
   { id: 'insurer', accessorFn: (r) => r.details.insurer ?? '', header: 'Insurer', meta: { className: 'hidden lg:table-cell' } },
-  { id: 'premium', accessorFn: (r) => r.details.premium ?? 0, header: 'Premium', meta: { align: 'right' }, cell: ({ row }) => money(row.original.details.premium) || '—' },
+  { id: 'premium', accessorFn: (r) => r.details.premium ?? 0, header: 'Premium', meta: { align: 'right' }, cell: ({ row }) => money(row.original.details.premium, row.original) || '—' },
 ];
 const INSPECTION_HISTORY: ColumnDef<ComplianceRecordView>[] = [
   {
@@ -183,7 +185,7 @@ export function InsuranceTab({ vehicle, records, required, onUpdate }: TabProps)
         { label: 'Policy number', value: r.details.policyNumber && <span className="font-mono text-xs">{r.details.policyNumber}</span> },
         { label: 'Cover note', value: <span className="font-mono text-xs">{r.reference}</span> },
         { label: 'Cover type', value: r.details.coverType },
-        { label: 'Premium', value: money(r.details.premium) },
+        { label: 'Premium', value: money(r.details.premium, r) },
         { label: 'Payment status', value: r.details.paymentStatus && PAYMENT_STATUS_LABEL[r.details.paymentStatus] },
         { label: 'Verification', value: VERIFICATION_LABEL[r.verification] + (r.rejectionReason ? ` — ${r.rejectionReason}` : '') },
         { label: 'Recorded by', value: r.officer },
@@ -232,7 +234,7 @@ export function PermitsTab({ vehicle, records, required, onUpdate }: TabProps) {
         { label: 'Issued by', value: r.issuer },
         { label: 'Issue date', value: formatDate(r.issueDate) },
         { label: 'Expiry date', value: formatDate(r.expiryDate) },
-        { label: 'Amount paid', value: money(r.details.amount) },
+        { label: 'Amount paid', value: money(r.details.amount, r) },
         { label: 'Verification', value: VERIFICATION_LABEL[r.verification] + (r.rejectionReason ? ` — ${r.rejectionReason}` : '') },
       ]}
     />

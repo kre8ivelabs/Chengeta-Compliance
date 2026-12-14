@@ -7,7 +7,10 @@ import { createRandom } from '../random';
 import { createDefaultSettings } from '@/domain/settings';
 import type { OrganisationSettings } from '@/types/settings';
 import { MOCK_ORGANISATIONS } from './organisations';
-import { BRANCHES, COMPLIANCE_OFFICERS, DRIVER_NAMES } from './people';
+import { BRANCHES, BROKERS, COMPLIANCE_OFFICERS, DRIVER_NAMES, INSURERS } from './people';
+import { generateOperations, type OperationsDataset } from './operations';
+import type { Alert } from '@/domain/alerts';
+import type { NotificationLogEntry } from '@/types/operations';
 
 /**
  * DEMONSTRATION DATA GENERATOR — fictitious fleets, drivers and records.
@@ -16,13 +19,16 @@ import { BRANCHES, COMPLIANCE_OFFICERS, DRIVER_NAMES } from './people';
  * are invented.
  */
 
-export interface MockDataset {
+export interface MockDataset extends OperationsDataset {
   vehicles: Vehicle[];
   drivers: Driver[];
   records: ComplianceRecord[];
   documents: DocumentMeta[];
   audit: AuditEvent[];
   settings: OrganisationSettings;
+  alerts: Alert[];
+  notificationLog: NotificationLogEntry[];
+  alertsReconciledAt: string | null;
 }
 
 type Rng = ReturnType<typeof createRandom>;
@@ -63,8 +69,6 @@ const OP_STATUS_WEIGHTS: [OperationalStatus, number][] = [
   ['off_road', 0.05],
 ];
 
-const INSURERS = ['Highveld General Insurance (Demo)', 'Mosi Assurance (Demo)', 'Kariba Mutual Insurance (Demo)'];
-const BROKERS = ['Msasa Risk Brokers (Demo)', 'Granite Insurance Brokers (Demo)', 'Direct — no broker'];
 const LETTERS = 'ABCDEFGHJKLMNPRSTUVWXYZ';
 const VIN_CHARS = 'ABCDEFGHJKLMNPRSTUVWXYZ0123456789';
 
@@ -128,7 +132,10 @@ function detailsFor(category: ComplianceCategory, type: VehicleType, r: Rng, yea
     case 'roadworthiness':
       return { inspectionOutcome: r.chance(0.9) ? 'pass' : 'conditional', testingStation: `${r.pick(BRANCHES)} testing station` };
     case 'permit':
-      return { permitType: type === 'Bus' ? 'Passenger transport permit' : r.chance(0.5) ? 'Cross-border road transport permit' : 'Goods transport operator permit' };
+      if (type === 'Bus') return { permitType: 'Passenger transport permit', permitCategoryId: 'passenger' };
+      return r.chance(0.5)
+        ? { permitType: 'Cross-border road transport permit', permitCategoryId: 'cross_border' }
+        : { permitType: 'Goods transport operator permit', permitCategoryId: 'goods' };
     case 'vehicle_licence':
     case 'road_user_charge': {
       // Licence fees are paid in either currency. Amounts are never converted.
@@ -418,7 +425,8 @@ export function generateDataset(organisationId: string, today: Date): MockDatase
   );
   settings.departments = [...new Set([...vehicles.map((v) => v.department), ...drivers.map((d) => d.department)])].sort();
   settings.branches = [...new Set([...vehicles.map((v) => v.branch), ...drivers.map((d) => d.branch)])].sort();
-  return { vehicles, drivers, records, documents, audit, settings };
+  const ops = generateOperations(organisationId, today, vehicles, records, domain);
+  return { vehicles, drivers, records, documents, audit, settings, ...ops, alerts: [], notificationLog: [], alertsReconciledAt: null };
 }
 
 const REJECTION_REASONS = ['Document is illegible.', 'Reference on the document does not match the record.', 'Expiry date on the document differs from the record.'];

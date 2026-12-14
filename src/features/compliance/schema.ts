@@ -27,6 +27,8 @@ export const recordUpdateSchema = z
     permitType: optionalText(120),
     amount: optionalAmount,
     paymentReference: optionalText(60),
+    currency: z.enum(['USD', 'ZWG']),
+    permitCategoryId: z.string(),
   })
   .refine((v) => v.expiryDate > v.issueDate, { path: ['expiryDate'], message: 'The expiry date must be after the issue date.' });
 
@@ -59,6 +61,8 @@ export function defaultNewRecordValues(category: ComplianceRecordView['category'
     permitType: '',
     amount: '',
     paymentReference: '',
+    currency: 'USD',
+    permitCategoryId: '',
   };
 }
 
@@ -76,6 +80,8 @@ export function defaultRecordValues(record: ComplianceRecordView, mode: RecordUp
     permitType: d.permitType ?? '',
     amount: mode === 'renewal' ? '' : d.amount != null ? String(d.amount) : '',
     paymentReference: mode === 'renewal' ? '' : (d.paymentReference ?? ''),
+    currency: d.currency ?? ('USD' as const),
+    permitCategoryId: d.permitCategoryId ?? '',
   };
   if (mode === 'correction') {
     return { mode, reference: record.reference, issuer: record.issuer, issueDate: record.issueDate, expiryDate: record.expiryDate, verified: record.verification === 'verified', ...base };
@@ -103,14 +109,18 @@ export function toRecordUpdateInput(v: RecordUpdateValues, category: ComplianceR
     details.policyNumber = text(v.policyNumber);
     details.coverType = text(v.coverType);
     if (v.premium) details.premium = Number(v.premium);
-    if (v.paymentStatus) details.paymentStatus = v.paymentStatus;
   }
+  if (v.paymentStatus) details.paymentStatus = v.paymentStatus;
   if (category === 'roadworthiness') {
     if (v.inspectionOutcome) details.inspectionOutcome = v.inspectionOutcome;
     details.testingStation = text(v.testingStation);
   }
-  if (category === 'permit') details.permitType = text(v.permitType);
+  if (category === 'permit') {
+    details.permitType = text(v.permitType);
+    details.permitCategoryId = text(v.permitCategoryId);
+  }
   if (v.amount) details.amount = Number(v.amount);
+  if (v.amount || v.premium) details.currency = v.currency;
   details.paymentReference = text(v.paymentReference);
   Object.keys(details).forEach((k) => details[k as keyof RecordDetails] === undefined && delete details[k as keyof RecordDetails]);
   return {
