@@ -131,7 +131,12 @@ export function CsvImportPanel({ kind, onImported }: { kind: ImportKind; onImpor
                   size="sm"
                   className="w-48"
                   value={mapping[c] ?? ''}
-                  onChange={(e) => setMapping({ ...mapping, [c]: e.target.value })}
+                  onChange={(e) => {
+                    // One file column feeds one field: choosing it here clears it elsewhere.
+                    const v = e.target.value;
+                    const next = Object.fromEntries(Object.entries(mapping).map(([k, h]) => [k, v && h === v ? '' : h]));
+                    setMapping({ ...next, [c]: v });
+                  }}
                   options={[{ value: '', label: 'Not in my file' }, ...headers.map((h) => ({ value: h, label: h }))]}
                 />
               </label>

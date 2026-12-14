@@ -19,7 +19,7 @@ Requires Node.js 20+.
 
 ### API server
 
-`server/` holds the REST API (Node.js, Express, PostgreSQL, Prisma) with server-side tenant isolation, role checks, an append-only audit trail and private document storage. It uses the same compliance engine as the web app (`src/domain`). See [docs/BACKEND.md](docs/BACKEND.md) for setup, the security model, API coverage, tests and backup/recovery.
+`server/` holds the REST API (Node.js, Express, PostgreSQL, Prisma) with server-side tenant isolation, role checks, an append-only audit trail and private document storage. It also runs customer registration and onboarding, CSV imports, CHENGETA subscriptions and invoices (activated only after finance confirms payment), help-desk tickets and platform administration with CHENGETA staff roles. No email provider is connected yet: links are recorded, not sent. It uses the same compliance engine as the web app (`src/domain`). See [docs/BACKEND.md](docs/BACKEND.md) for setup, the security model, API coverage, tests and backup/recovery.
 
 ```bash
 cd server && npm install && npm run db:migrate && npm run dev   # http://localhost:4000

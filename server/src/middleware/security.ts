@@ -18,7 +18,7 @@ export function cors(webOrigin: string) {
       res.setHeader('Vary', 'Origin');
       if (req.method === 'OPTIONS') {
         res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE');
-        res.setHeader('Access-Control-Allow-Headers', 'Content-Type,X-Requested-With,X-Organisation-Id');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type,X-Requested-With,X-Organisation-Id,Idempotency-Key');
         res.setHeader('Access-Control-Max-Age', '600');
         res.status(204).end();
         return;

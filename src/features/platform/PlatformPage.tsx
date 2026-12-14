@@ -215,9 +215,14 @@ function TicketModal({ t, onClose }: { t: SupportTicket; onClose: () => void }) 
   const [text, setText] = useState('');
   const [internal, setInternal] = useState(false);
   const [wait, setWait] = useState(true);
-  const [status, setStatus] = useState<TicketStatus>(t.status);
-  const [priority, setPriority] = useState<TicketPriority>(t.priority);
-  const [assigneeId, setAssigneeId] = useState(t.assigneeId ?? '');
+  // null = not changed here; the ticket's live value is shown. Replies change the
+  // status on the server, so only fields the staff member edits are sent.
+  const [statusEdit, setStatus] = useState<TicketStatus | null>(null);
+  const [priorityEdit, setPriority] = useState<TicketPriority | null>(null);
+  const [assigneeEdit, setAssigneeId] = useState<string | null>(null);
+  const status = statusEdit ?? t.status;
+  const priority = priorityEdit ?? t.priority;
+  const assigneeId = assigneeEdit ?? t.assigneeId ?? '';
   const [resolution, setResolution] = useState(t.resolution ?? '');
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -232,12 +237,18 @@ function TicketModal({ t, onClose }: { t: SupportTicket; onClose: () => void }) 
   };
   const save = () => {
     const patch: TicketPatch = {};
-    if (status !== t.status) patch.status = status;
-    if (priority !== t.priority) patch.priority = priority;
-    if ((assigneeId || null) !== (t.assigneeId ?? null)) patch.assigneeId = assigneeId || null;
-    if (status === 'resolved') patch.resolution = resolution;
-    if (status === 'escalated') patch.note = note;
-    return update.mutateAsync({ ticketId: t.id, patch });
+    if (statusEdit && statusEdit !== t.status) patch.status = statusEdit;
+    if (priorityEdit && priorityEdit !== t.priority) patch.priority = priorityEdit;
+    if (assigneeEdit !== null && (assigneeEdit || null) !== (t.assigneeId ?? null)) patch.assigneeId = assigneeEdit || null;
+    if (patch.status === 'resolved') patch.resolution = resolution;
+    if (patch.status === 'escalated') patch.note = note;
+    if (!Object.keys(patch).length) return Promise.reject(new Error('Nothing has changed.'));
+    return update.mutateAsync({ ticketId: t.id, patch }).then((r) => {
+      setStatus(null);
+      setPriority(null);
+      setAssigneeId(null);
+      return r;
+    });
   };
   const supportStaff = (staff.data ?? []).filter((x) => x.role === 'super_admin' || x.role === 'support_officer');
   return (

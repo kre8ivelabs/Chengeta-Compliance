@@ -57,15 +57,49 @@ export function csvHeaders(text: string): string[] {
   return (parseCsv(text.replace(/^\uFEFF/, ''))[0] ?? []).map((h) => h.trim()).filter(Boolean);
 }
 
-/** Suggests a mapping by matching header names loosely (case, spaces, punctuation). */
+/** Common spreadsheet headings for each import column (compared without case, spaces or punctuation). */
+const HEADER_ALIASES: Record<string, string[]> = {
+  fleet_number: ['fleetno', 'fleet', 'fleetnum', 'fleetid', 'unitnumber', 'unitno', 'assetnumber', 'assetno'],
+  registration: ['reg', 'regno', 'registrationnumber', 'numberplate', 'plate', 'platenumber', 'vrn'],
+  vehicle_type: ['type', 'vehicletype', 'category', 'class'],
+  fuel_type: ['fuel'],
+  department: ['dept', 'division'],
+  branch: ['depot', 'site', 'location'],
+  chassis_number: ['chassis', 'vin', 'chassisno', 'framenumber'],
+  operational_status: ['status'],
+  employee_number: ['employeeno', 'empno', 'staffno', 'staffnumber', 'payrollnumber'],
+  first_name: ['firstname', 'forename', 'givenname'],
+  last_name: ['surname', 'lastname', 'familyname'],
+  licence_number: ['licenceno', 'licenseno', 'licensenumber', 'driverslicence'],
+  licence_classes: ['classes', 'licenceclass', 'licenseclasses', 'licenseclass'],
+  licence_expiry: ['licenceexpirydate', 'licenseexpiry', 'licenceexpires'],
+  phone: ['mobile', 'cell', 'telephone', 'phonenumber'],
+  email: ['emailaddress'],
+  hire_date: ['startdate', 'datehired', 'employmentdate'],
+};
+
+/**
+ * Suggests a mapping: exact names first, then known headings, then a header
+ * that contains the column name. A header is suggested for at most one column.
+ */
 export function suggestMapping(headers: string[], kind: ImportKind): ImportColumnMapping {
   const cols = kind === 'vehicles' ? VEHICLE_COLUMNS : DRIVER_COLUMNS;
   const key = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
   const out: ImportColumnMapping = {};
-  for (const c of cols) {
-    const h = headers.find((x) => key(x) === key(c)) ?? headers.find((x) => key(x).includes(key(c)) || (key(c).includes(key(x)) && key(x).length >= 4));
-    if (h) out[c] = h;
-  }
+  const used = new Set<string>();
+  const pass = (match: (col: string, header: string) => boolean) => {
+    for (const c of cols) {
+      if (out[c]) continue;
+      const h = headers.find((x) => !used.has(x) && match(c, x));
+      if (h) {
+        out[c] = h;
+        used.add(h);
+      }
+    }
+  };
+  pass((c, h) => key(h) === key(c));
+  pass((c, h) => (HEADER_ALIASES[c] ?? []).includes(key(h)));
+  pass((c, h) => key(c).length >= 4 && key(h).includes(key(c)));
   return out;
 }
 

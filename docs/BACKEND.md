@@ -62,8 +62,10 @@ origins. No secret is committed, and the web app never receives one: the only
 | Verification | `routes/compliance.ts` | Capturing a record or uploading a document never verifies it. Verification is a separate action needing `compliance:verify`, and it is audited. |
 | Audit trail | `audit.ts`, migration `audit_append_only` | Append-only. A database trigger rejects `UPDATE`, `DELETE` and `TRUNCATE` on `AuditEvent`, so even code that bypasses the API cannot change history. There are no audit write routes. |
 | Documents | `routes/documents.ts`, `storage.ts` | Type is decided from file content (magic bytes), not the name or browser. Size is limited. Files are stored privately under random names with a SHA-256 checked on download. Downloads use a signed, short-lived link bound to one user and organisation, and the user's session and membership are checked again. Every link request is audited. Deletion is a soft delete, with a reason, and is blocked for documents supporting a current record. |
-| Support access | `routes/organisation.ts` | CHENGETA platform administrators have no access to customer data by default. A customer's organisation administrator grants time-limited (max 72 h), read-only access, with or without document files, and can revoke it. Every request made under a grant is written to the customer's audit trail. |
-| Plan entitlements | `entitlements.ts` | The vehicle limit and read-only state after an ended trial are enforced on the server. Limits come from the `Plan` table; prices are not set in code. |
+| Platform roles | `src/domain/platformPermissions.ts`, `platform.ts` | Five CHENGETA staff roles (Super Administrator, Operations, Finance, Support Officer, Auditor). Every `/platform` route checks the caller's role permission on the server; sensitive actions (suspension, pricing, terms, payment confirmation, voids, staff changes) require a recorded reason of 10–500 characters and are written to the platform audit log. Public registration can never create a staff account. |
+| Support access | `routes/organisation.ts`, `routes/support.ts` | CHENGETA platform administrators have no access to customer data by default. A customer's organisation administrator grants time-limited (max 72 h), read-only access, with or without document files, and can revoke it. Every request made under a grant is written to the customer's audit trail. |
+| Plan entitlements | `commercial.ts`, `entitlements.ts` | Vehicle and user limits, plan modules (403 `not_in_plan`) and read-only states (ended trial, past due beyond the grace period, suspended, cancelled; 402) are enforced on the server. Limits and prices come from the `Plan` table and its versioned history. |
+| CHENGETA billing | `routes/billing.ts`, `routes/platformAdmin.ts`, migration `phase7_onboarding_billing_support` | A customer's reported payment reference only marks the invoice `payment_reported`. A subscription becomes active only when CHENGETA finance confirms the money against the invoice (with a reason), which records a receipt and a ledger credit. Issued invoices are frozen by a database trigger; payments, pricing changes, subscription and ticket history are append-only. There is no customer wallet or stored balance. |
 | Headers | `app.ts` | Helmet, a `default-src 'none'` CSP for API responses, no `X-Powered-By`. |
 | Errors | `app.ts` | Clients get `{ code, message, details? }`; server errors are logged with a request id and never expose stack traces. |
 | Health | `routes/health.ts` | `/health` (liveness) and `/health/ready` (database). They reveal no versions or configuration. |
@@ -85,18 +87,42 @@ accepting files from untrusted parties.
 
 ### Email
 
-Password reset and invitations need an email provider. Until one is
-configured, those endpoints answer `501 email_not_configured`; they never
-claim a message was sent.
+No email provider is integrated yet. Every message the API would send
+(verification, invitations, password resets, staff set-password links) is
+stored in `OutboundEmail` with status `not_sent`, and responses say
+`emailSent: false`; nothing ever claims a message was delivered.
+
+- Invitation links are returned to the inviting administrator, who passes
+  them on over a trusted channel. Staff set-password links are returned to the
+  super administrator who created the account.
+- Verification and reset links are returned in the response **only** when
+  `EMAIL_LINKS_IN_RESPONSE=true`, which the server refuses in staging and
+  production. In production, customers without a provider must ask CHENGETA
+  support to confirm their address.
+- To connect a provider, deliver the `OutboundEmail` rows from a worker (or in
+  `src/email.ts`) and mark them sent; no route needs to change.
 
 ## API coverage
 
 Implemented on the server, and covered by integration tests:
 
-- Auth: login, logout, session.
+- Auth: login, logout, session; email verification (`POST /auth/activate`,
+  `POST /auth/verification`); password reset (`/auth/password/forgot`,
+  `/auth/password/reset`); invitations (`GET /auth/invitations/:token`,
+  `POST /auth/invitations/:token/accept`).
+- Registration: `POST /registrations` (public, rate limited, optional
+  `Idempotency-Key`; retries return the first result, duplicates of the
+  administrator email, organisation name or registration number get 409).
 - `GET /organisations/mine`.
+- Members: `GET /members`, `POST /members/invitations`,
+  `GET /members/invitations`, `POST /members/invitations/:id/renew|revoke`,
+  `PATCH /members/:id` (role, status; last administrator protected).
+- Onboarding: `GET /onboarding`, `POST /onboarding/steps/:step` (save and resume).
+- Imports: `POST /imports/vehicles|drivers` (`dryRun`, `fileName`, column
+  `mapping`), `GET /imports`, `GET /imports/:id`,
+  `GET /imports/:id/failed-rows.csv`.
 - Vehicles:
-  - list, get, create, update, bulk status;
+  - list, get, create, update (chassis validation and duplicate check), bulk status;
   - driver assignment;
   - records, evaluation, documents, activity.
 - Drivers:
@@ -107,8 +133,24 @@ Implemented on the server, and covered by integration tests:
   - create, renew, correct and verify records.
 - Documents: upload, list, review, soft delete, signed download links.
 - Audit: `GET /audit` (paged, filterable, read-only).
-- `GET/PATCH /settings`, `GET /members`, `GET /subscription`.
-- Support access: customer grants and revocation; platform organisation list; access requests.
+- `GET/PATCH /settings`, `GET /subscription`.
+- CHENGETA billing (customer): `GET /billing`, `POST/DELETE /billing/plan-change`,
+  `POST /billing/activate`, `POST /billing/cancellation`,
+  `POST /billing/invoices/:id/payment-reference`.
+- Help and support (customer): `GET /help/articles`, `GET/POST /support/tickets`,
+  `GET /support/tickets/:id`, `POST /support/tickets/:id/comments|close|reopen`,
+  `GET /support-access`, `POST /support-access/requests/:id/grant|decline`,
+  `POST /support-access/grants/:id/revoke`.
+- Platform administration (`/platform`, CHENGETA staff, permission per route):
+  - `GET /me`, `GET /overview`, `GET /organisations`, `GET /organisations/:id`;
+  - `POST /organisations/:id/status`, `POST /organisations/:id/members/:userId/unlock`;
+  - `POST /organisations/:id/subscription` (extend trial, change plan, custom terms, module overrides, cancel, reinstate);
+  - `GET /pricing`, `GET /commercial`, `PUT /plans/:code`, `PUT /commercial-settings`;
+  - `GET /invoices`, `POST /invoices/:id/confirm-payment|reject-report|void`;
+  - `GET /staff`, `GET /support/tickets`, `GET/PATCH /support/tickets/:id`, `POST /support/tickets/:id/comments` (replies and internal notes);
+  - `GET /support-access`, `POST /support-access/requests`;
+  - `GET /audit`, `GET /health`, `GET/POST /users`, `PATCH /users/:id`;
+  - `POST /jobs/subscription-cycle`.
 - Payments (the money path; see "Payments" below):
   - obligations: record, verify (by a second person), cancel with ledger reversal;
   - payment requests from verified obligations, one per beneficiary and currency;
@@ -127,8 +169,11 @@ instead of data:
 - insurance (insurers, brokers, claims), tolls, inspections;
 - integrations, intelligence, finance, workflows, reports, search;
 - payments centre overview, statement import, fee schedule, quotations,
-  reconciliation, and CHENGETA billing (`/billing`: subscriptions, invoices,
-  credit notes) and pricing administration.
+  reconciliation;
+- in CHENGETA billing administration: service fees and service invoices,
+  manually issued invoices, credit notes, CHENGETA refunds and provider
+  settlement records. In API mode the web app hides these actions and says
+  they are not yet available.
 
 In demonstration mode all of these work in the browser from the dedicated
 mock services. The mock services define the request and response contracts
@@ -147,6 +192,10 @@ rules.
 | `rbac.test.ts` | Permission matrix for vehicle writes, verification and audit reads. Auditor is read-only. Capture is never verification. 401 without a session. |
 | `security.test.ts` | Audit immutability in the database. No audit write routes. Upload type and size checks. Private storage and signed links (other user, no session, tampered, expired, forged). Retention rules on delete. Renewal history. Validation. CSRF. Cookie flags. Lockout. Login rate limit. Security headers. CORS. Logout revocation. Plan limit. Read-only after trial. Support access (none by default; read-only; scoped; audited; revocable). Health. |
 | `env.test.ts` | Configuration validation and production safeguards. |
+| `onboarding.test.ts` | Registration creates one organisation, administrator and trial and never a staff account; idempotent retries; duplicate administrator, name and registration number refused, also under a race; CORS allows `Idempotency-Key`; verification before inviting; single-use activation links; invitation acceptance, expiry, withdrawal (including from the users list); invite permissions, user limits and staff separation; last-administrator protection; password reset ends sessions; onboarding save and resume. |
+| `imports.test.ts` | Column mapping; dry run creates nothing; duplicate fleet numbers, registrations and chassis numbers (in the file and in the register); chassis and driver validation; capacity limits; import history and failed-row CSV; permissions and tenant isolation of import history. |
+| `billing.test.ts` | Ended trial is read-only but billing stays reachable; activation waits for finance confirmation and never follows a customer report; upgrades with prorated invoices and scheduled downgrades with usage checks; only billing managers change plans; past due, suspension after the grace period and recovery on confirmed payment; issued invoices immutable when prices change (also against direct SQL); rejecting unmatched reports and voiding with a reason; full-balance confirmation; admin view restricted to finance and pricing staff. |
+| `platform.test.ts` | Ticket isolation by organisation; the full support workflow with internal notes never shown to customers, reopening and its window; support access none by default, read-only under a grant, gone after expiry; customers kept out of `/platform`; each staff role's permissions; suspension with a reason makes the organisation read-only; organisation metadata without customer records; module entitlements enforced by the API; staff account management; cross-tenant attempts by header, id and query. |
 | `payments.test.ts` | Unverified amounts never payable; recorder cannot verify; one request per beneficiary and currency; no double requesting; maker-checker above the limit; auditor cannot approve; `Idempotency-Key` required, replayed, and safe under concurrent duplicates; nothing paid without a signed notification; forged and stale signatures rejected and logged; replays ignored; partial, failed and retried payments; unbuilt providers refused; direct payments need a second person; refunds need a different approver and reopen obligations; ledger append-only and USD/ZWG only at the database level; tenant isolation; audit entries; only staff change providers; live mode refused without evidence; simulator refused in production. |
 
 ## Payments
@@ -238,3 +287,51 @@ The audit trail cannot be edited, so the record of what happened before the inci
 
 - Audit rows are never deleted by the application.
 - To archive rows past the organisation's audit retention period, export them to cold storage. Then use a database role that is allowed to disable the trigger, in a reviewed maintenance window.
+
+## Phase 7 operations
+
+### Migration
+
+`20261215090000_phase7_onboarding_billing_support` adds registrations,
+email tokens, invitations, the email outbox, import batches, subscription
+events, CHENGETA invoices and payments, commercial settings and pricing
+history, support tickets with messages and events, and support access
+requests. It backfills existing data (platform administrators become super
+administrators; existing users are treated as verified) and installs
+integrity triggers: issued invoices cannot change their lines, totals,
+currency or number, a void invoice stays void, invoices cannot be deleted,
+and payments, pricing changes, subscription events and ticket history are
+append-only. Apply it with `npm run db:migrate` before starting the new
+version.
+
+### Start-up and scheduled work
+
+- On start the API inserts any missing default plans and the default
+  commercial settings (`ensurePlans`). It never overwrites prices CHENGETA
+  has edited.
+- Every `SUBSCRIPTION_CYCLE_MINUTES` (default 60; `0` disables) the API runs
+  the subscription cycle: ends trials, applies scheduled plan changes, renews
+  periods with a renewal invoice, marks overdue invoices, moves unpaid
+  subscriptions to past due and then to suspended after the grace period, and
+  restores them once payment is confirmed. With several API instances, run it
+  on one instance only, or call `POST /platform/jobs/subscription-cycle` from
+  a scheduler and set `SUBSCRIPTION_CYCLE_MINUTES=0` elsewhere. The cycle is
+  idempotent.
+
+### Configuration added
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `REGISTRATION_RATE_LIMIT_PER_HOUR` | 10 | Public registrations per IP per hour. |
+| `SUBSCRIPTION_CYCLE_MINUTES` | 60 | Interval of the subscription cycle; 0 disables it on this instance. |
+| `INVITATION_TTL_DAYS` | 7 | Invitation link lifetime. |
+| `VERIFICATION_TTL_HOURS` | 48 | Email verification link lifetime. |
+| `EMAIL_LINKS_IN_RESPONSE` | false | Development and test only; refused in staging and production. |
+
+### First staff account
+
+Create the first Platform Super Administrator directly in the database (or
+with the seed in non-production environments); later staff accounts are
+created in Platform administration → Staff, which returns a one-time
+set-password link. Registration through the website can never create staff.
+

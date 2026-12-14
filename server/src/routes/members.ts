@@ -57,7 +57,7 @@ export function memberRoutes(db: Db, env: Env): Router {
     const t = await admin(req);
     const body = parse(inviteBody, req.body);
     const inviter = await db.user.findUniqueOrThrow({ where: { id: t.auth.userId } });
-    if (!inviter.emailVerifiedAt) throw new HttpError(403, 'email_not_verified', 'Confirm your own email address before inviting others. Use the link in your activation email, or ask for a new one from your profile.');
+    if (!inviter.emailVerifiedAt) throw new HttpError(403, 'email_not_verified', 'Confirm your own email address before inviting others. Use the link in your activation email, or send a new one from the banner at the top of the page.');
     const emails = body.invitations.map((i) => i.email);
     if (new Set(emails).size !== emails.length) throw invalid('Each person can be invited once.', { invitations: ['The same email address appears twice.'] });
     await assertCapacity(db, t.orgId, { users: body.invitations.length });

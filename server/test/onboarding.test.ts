@@ -43,6 +43,12 @@ describe('organisation registration', () => {
     expect(session.body.data.user.emailVerified).toBe(false);
   });
 
+  it('lets the web app send an Idempotency-Key across origins', async () => {
+    const pre = await request(app).options('/api/v1/registrations').set('Origin', WEB).set('Access-Control-Request-Method', 'POST').set('Access-Control-Request-Headers', 'content-type,idempotency-key,x-requested-with');
+    expect(pre.status).toBe(204);
+    expect(pre.headers['access-control-allow-headers']).toMatch(/Idempotency-Key/);
+  });
+
   it('returns the first result when the same registration is retried with the same key', async () => {
     const body = registration();
     const key = `reg-${randomUUID()}`;
