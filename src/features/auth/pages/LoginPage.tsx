@@ -88,6 +88,12 @@ export default function LoginPage() {
         <Button type="submit" variant="inverse" size="lg" className="w-full" loading={isSubmitting}>
           {isSubmitting ? 'Signing in…' : 'Sign in'}
         </Button>
+        <p className="text-center text-sm text-white/80">
+          New to CHENGETA Compliance?{' '}
+          <Link to={ROUTES.register} className="font-medium text-white underline-offset-2 hover:underline">
+            Register your organisation
+          </Link>
+        </p>
         {isDemonstrationMode && (
           <AuthAlert tone="info">
             <span className="font-medium">Demonstration environment.</span> No real accounts exist here — sign in with any email

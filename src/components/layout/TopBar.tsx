@@ -19,6 +19,8 @@ import { Breadcrumbs, type Crumb } from './Breadcrumbs';
 const PAGE_TITLES: Record<string, string> = {
   [ROUTES.notifications]: 'Notifications',
   [ROUTES.profile]: 'My profile',
+  [ROUTES.onboarding]: 'Organisation set-up',
+  [ROUTES.paymentCheckout]: 'Payment checkout (simulator)',
 };
 
 const timeFmt = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: APP_TIME_ZONE });

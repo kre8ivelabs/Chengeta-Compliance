@@ -30,6 +30,7 @@ import { errorMessage } from '@/services/api/errors';
 import { DriverFormModal } from '../components/DriverFormModal';
 import { ExpiryCell } from '../components/DriverCells';
 import { DRIVER_STATUS_TONE } from '../constants';
+import { CsvImportModal } from '@/features/onboarding/CsvImport';
 
 
 export default function DriversPage() {
@@ -37,6 +38,7 @@ export default function DriversPage() {
   const [params] = useSearchParams();
   const { data, isLoading, error, refetch } = useDrivers();
   const canWrite = usePermission('drivers:write');
+  const [importing, setImporting] = useState(false);
   const [search, setSearch] = useState(params.get('q') ?? '');
   const [status, setStatus] = useState<DriverStatus | ''>('');
   const [department, setDepartment] = useState('');
@@ -242,6 +244,11 @@ export default function DriversPage() {
               Export CSV
             </Button>
             {canWrite && (
+              <Button variant="secondary" onClick={() => setImporting(true)}>
+                Import CSV
+              </Button>
+            )}
+            {canWrite && (
               <Button leadingIcon={<Plus className="h-4 w-4" />} onClick={openAdd}>
                 Add driver
               </Button>
@@ -290,6 +297,7 @@ export default function DriversPage() {
         )}
       </Card>
       <DriverFormModal open={formOpen} onClose={() => setFormOpen(false)} driver={editing} onSaved={(d) => !editing && navigate(`${ROUTES.drivers}/${d.id}`)} />
+      <CsvImportModal kind="drivers" open={importing} onClose={() => setImporting(false)} />
     </div>
   );
 }

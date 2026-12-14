@@ -30,6 +30,7 @@ import { toIsoDate } from '@/utils/dates';
 import { errorMessage } from '@/services/api/errors';
 import { VehicleFormModal } from '../components/VehicleFormModal';
 import { BulkStatusModal } from '../components/BulkStatusModal';
+import { CsvImportModal } from '@/features/onboarding/CsvImport';
 
 
 function exportVehicles(rows: VehicleSummary[], suffix: string) {
@@ -59,6 +60,7 @@ export default function VehicleRegisterPage() {
   const [params] = useSearchParams();
   const { data, isLoading, error, refetch } = useVehicles();
   const canWrite = usePermission('vehicles:write');
+  const [importing, setImporting] = useState(false);
 
   const [search, setSearch] = useState(params.get('q') ?? '');
   const [type, setType] = useState('');
@@ -215,6 +217,11 @@ export default function VehicleRegisterPage() {
               Export CSV
             </Button>
             {canWrite && (
+              <Button variant="secondary" onClick={() => setImporting(true)}>
+                Import CSV
+              </Button>
+            )}
+            {canWrite && (
               <Button leadingIcon={<Plus className="h-4 w-4" />} onClick={openAdd}>
                 Add vehicle
               </Button>
@@ -298,6 +305,7 @@ export default function VehicleRegisterPage() {
 
       <VehicleFormModal open={formOpen} onClose={() => setFormOpen(false)} vehicle={editing} onSaved={(v) => !editing && navigate(`${ROUTES.vehicles}/${v.id}`)} />
       <BulkStatusModal ids={selected} open={bulkOpen} onClose={() => setBulkOpen(false)} onDone={() => setSelected([])} />
+      <CsvImportModal kind="vehicles" open={importing} onClose={() => setImporting(false)} />
     </div>
   );
 }

@@ -28,6 +28,7 @@ import { PriorityActions } from '../components/PriorityActions';
 import { FleetIndicators } from '../components/FleetIndicators';
 import { UpcomingRenewalsTable } from '../components/UpcomingRenewalsTable';
 import { Insights } from '../components/Insights';
+import { OnboardingBanner } from '@/features/onboarding/OnboardingBanner';
 import { RecentActivity } from '../components/RecentActivity';
 import { TrendsCard } from '../components/TrendsCard';
 import { ExpenditureCard } from '../components/ExpenditureCard';
@@ -83,6 +84,7 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-5">
+      <OnboardingBanner />
       <PageHeader
         eyebrow={<DemoDataBadge />}
         title="Executive Dashboard"

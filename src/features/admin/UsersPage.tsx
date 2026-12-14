@@ -65,7 +65,7 @@ export const PERMISSION_LABEL: Record<Permission, string> = {
 
 type Row = Invitation & { key: number };
 
-function InviteModal({ open, onClose, onInvited }: { open: boolean; onClose: () => void; onInvited: (links: { email: string; url: string }[]) => void }) {
+export function InviteModal({ open, onClose, onInvited }: { open: boolean; onClose: () => void; onInvited: (links: { email: string; url: string }[]) => void }) {
   const invite = useInviteUsers();
   const settings = useSettings();
   const departments = settings.data?.departments ?? [];
@@ -146,7 +146,7 @@ function InviteModal({ open, onClose, onInvited }: { open: boolean; onClose: () 
   );
 }
 
-function InvitationLinks({ links, onClose }: { links: { email: string; url: string }[] | null; onClose: () => void }) {
+export function InvitationLinks({ links, onClose }: { links: { email: string; url: string }[] | null; onClose: () => void }) {
   const [copied, setCopied] = useState<string | null>(null);
   const copy = async (url: string) => {
     await navigator.clipboard.writeText(url);

@@ -44,6 +44,8 @@ const OrganisationSettingsPage = lazy(() => import('@/features/admin/Organisatio
 const UsersPage = lazy(() => import('@/features/admin/UsersPage'));
 const BillingPage = lazy(() => import('@/features/admin/BillingPage'));
 const AuditLogPage = lazy(() => import('@/features/admin/AuditLogPage'));
+const RegisterPage = lazy(() => import('@/features/onboarding/RegisterPage'));
+const OnboardingPage = lazy(() => import('@/features/onboarding/OnboardingPage'));
 const HelpPage = lazy(() => import('@/features/support/HelpPage'));
 const PlatformPage = lazy(() => import('@/features/platform/PlatformPage'));
 const NotFoundPage = lazy(() => import('@/features/errors/NotFoundPage'));
@@ -100,6 +102,7 @@ export const router = createBrowserRouter([
       { path: ROUTES.sessionExpired, element: standalone(<SessionExpiredPage />) },
       { path: ROUTES.accessDenied, element: standalone(<AccessDeniedPage />) },
       { path: ROUTES.logout, element: standalone(<LogoutPage />) },
+      { path: ROUTES.register, element: standalone(<RegisterPage />) },
       {
         element: <RequireAuth />,
         children: [
@@ -123,6 +126,7 @@ export const router = createBrowserRouter([
               { path: ROUTES.documents, element: <DocumentsPage /> },
               { path: ROUTES.integrations, element: <IntegrationsPage /> },
               { path: ROUTES.help, element: <HelpPage /> },
+              { path: ROUTES.onboarding, element: <OnboardingPage /> },
               {
                 path: ROUTES.platform,
                 element: (
