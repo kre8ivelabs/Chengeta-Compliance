@@ -153,7 +153,8 @@ export type AuditAction =
   | 'payment_recorded'
   | 'support_access_requested'
   | 'support_access_granted'
-  | 'support_access_revoked';
+  | 'support_access_revoked'
+  | 'support_access_used';
 
 export type AuditEntity =
   | 'vehicle'

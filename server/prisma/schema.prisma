@@ -1,0 +1,278 @@
+// CHENGETA Compliance database. Every tenant-owned table carries
+// organisationId, and every query filters on it (see src/tenant.ts).
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum OrgRole {
+  organisation_admin
+  compliance_manager
+  fleet_manager
+  finance_officer
+  operations_manager
+  auditor
+}
+
+enum VerificationStatus {
+  pending
+  verified
+  rejected
+}
+
+model Organisation {
+  id         String   @id @default(uuid())
+  name       String
+  shortName  String
+  industry   String   @default("")
+  city       String   @default("")
+  country    String   @default("Zimbabwe")
+  fleetSize  String   @default("1-25")
+  createdAt  DateTime @default(now())
+
+  memberships   Membership[]
+  vehicles      Vehicle[]
+  drivers       Driver[]
+  records       ComplianceRecord[]
+  documents     Document[]
+  audit         AuditEvent[]
+  settings      OrganisationSettings?
+  subscription  Subscription?
+  supportGrants SupportAccessGrant[]
+}
+
+model User {
+  id             String    @id @default(uuid())
+  email          String    @unique
+  firstName      String
+  lastName       String
+  jobTitle       String    @default("")
+  passwordHash   String
+  /// CHENGETA staff only. Gives no access to customer data on its own.
+  platformAdmin  Boolean   @default(false)
+  status         String    @default("active")
+  failedLogins   Int       @default(0)
+  lockedUntil    DateTime?
+  lastSignInAt   DateTime?
+  createdAt      DateTime  @default(now())
+
+  memberships Membership[]
+  sessions    Session[]
+}
+
+model Membership {
+  id             String       @id @default(uuid())
+  userId         String
+  organisationId String
+  role           OrgRole
+  status         String       @default("active")
+  department     String?
+  createdAt      DateTime     @default(now())
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, organisationId])
+  @@index([organisationId])
+}
+
+model Session {
+  id         String    @id @default(uuid())
+  /// SHA-256 of the session token. The token itself is only ever in the cookie.
+  tokenHash  String    @unique
+  userId     String
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+  ip         String?
+  userAgent  String?
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Vehicle {
+  id                   String       @id @default(uuid())
+  organisationId       String
+  fleetNumber          String
+  registration         String
+  make                 String
+  model                String
+  year                 Int
+  chassisNumber        String       @default("")
+  type                 String
+  fuelType             String
+  department           String
+  branch               String       @default("")
+  driverId             String?
+  operationalStatus    String       @default("in_operation")
+  notes                String       @default("")
+  requirementOverrides Json?
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+  organisation         Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  driver               Driver?      @relation(fields: [driverId], references: [id], onDelete: SetNull)
+
+  @@unique([organisationId, fleetNumber])
+  @@unique([organisationId, registration])
+  @@index([organisationId])
+}
+
+model Driver {
+  id             String       @id @default(uuid())
+  organisationId String
+  firstName      String
+  lastName       String
+  employeeNumber String
+  phone          String       @default("")
+  email          String       @default("")
+  licenceNumber  String
+  licenceClasses String[]
+  department     String
+  branch         String       @default("")
+  status         String       @default("active")
+  hireDate       String
+  notes          String       @default("")
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  vehicles       Vehicle[]
+
+  @@unique([organisationId, employeeNumber])
+  @@index([organisationId])
+}
+
+model ComplianceRecord {
+  id              String             @id @default(uuid())
+  organisationId  String
+  vehicleId       String?
+  driverId        String?
+  category        String
+  reference       String
+  issuer          String
+  issueDate       String
+  expiryDate      String
+  verification    VerificationStatus @default(pending)
+  rejectionReason String?
+  verifiedBy      String?
+  verifiedAt      DateTime?
+  officer         String             @default("")
+  details         Json               @default("{}")
+  current         Boolean            @default(true)
+  supersededById  String?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  organisation    Organisation       @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@index([organisationId, vehicleId])
+  @@index([organisationId, driverId])
+}
+
+model Document {
+  id              String             @id @default(uuid())
+  organisationId  String
+  name            String
+  category        String
+  mimeType        String
+  sizeBytes       Int
+  sha256          String
+  /// Path inside private storage. Never exposed to clients.
+  storageKey      String             @unique
+  uploadedAt      DateTime           @default(now())
+  uploadedBy      String
+  vehicleId       String?
+  driverId        String?
+  recordId        String?
+  expiryDate      String?
+  version         Int                @default(1)
+  reviewStatus    VerificationStatus @default(pending)
+  reviewedBy      String?
+  reviewedAt      DateTime?
+  rejectionReason String?
+  scanStatus      String             @default("not_configured")
+  deletedAt       DateTime?
+  deletedReason   String?
+  organisation    Organisation       @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@index([organisationId])
+  @@index([organisationId, recordId])
+}
+
+/// Append-only. A database trigger rejects UPDATE and DELETE (see migrations).
+model AuditEvent {
+  id             String       @id @default(uuid())
+  organisationId String
+  entity         String
+  entityId       String
+  vehicleId      String?
+  driverId       String?
+  action         String
+  summary        String
+  actorId        String?
+  actor          String
+  actorRole      String
+  at             DateTime     @default(now())
+  changes        Json?
+  ip             String?
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+
+  @@index([organisationId, at])
+}
+
+model OrganisationSettings {
+  organisationId String       @id
+  data           Json
+  updatedAt      DateTime     @updatedAt
+  updatedBy      String       @default("System")
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+}
+
+/// Commercial plans. Prices are configured by CHENGETA staff, never hard-coded.
+model Plan {
+  id            String         @id @default(uuid())
+  code          String         @unique
+  name          String
+  /// Null until CHENGETA sets a price. Minor units (cents).
+  priceMinor    Int?
+  currency      String?
+  billingPeriod String         @default("monthly")
+  maxVehicles   Int?
+  maxUsers      Int?
+  features      String[]
+  active        Boolean        @default(true)
+  subscriptions Subscription[]
+}
+
+model Subscription {
+  id               String       @id @default(uuid())
+  organisationId   String       @unique
+  planId           String
+  status           String       @default("trialing")
+  trialEndsAt      DateTime?
+  currentPeriodEnd DateTime?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+  organisation     Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  plan             Plan         @relation(fields: [planId], references: [id])
+}
+
+/// Time-boxed access for CHENGETA support, granted by the customer.
+model SupportAccessGrant {
+  id             String       @id @default(uuid())
+  organisationId String
+  platformUserId String
+  grantedById    String
+  reason         String
+  /// "metadata" or "metadata_and_documents".
+  scope          String
+  expiresAt      DateTime
+  revokedAt      DateTime?
+  createdAt      DateTime     @default(now())
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@index([organisationId, platformUserId])
+}

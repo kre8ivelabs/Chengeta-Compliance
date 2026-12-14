@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { Organisation } from '@/types/organisation';
 import { organisationService } from '@/services/organisationService';
@@ -33,7 +33,9 @@ export function OrganisationProvider({ children }: { children: ReactNode }) {
   const organisations = useMemo(() => data ?? [], [data]);
   const current = organisations.find((o) => o.id === currentId) ?? organisations[0] ?? null;
 
-  useEffect(() => {
+  // A layout effect runs before any child's passive effects, so the first
+  // tenant queries already carry the organisation header.
+  useLayoutEffect(() => {
     setActiveOrganisation(current?.id ?? null);
   }, [current]);
 

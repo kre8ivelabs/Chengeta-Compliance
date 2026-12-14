@@ -9,6 +9,7 @@ import { useAuth } from '@/app/contexts/AuthContext';
 import { useOrganisation } from '@/app/contexts/OrganisationContext';
 import { useShell } from '@/app/contexts/ShellContext';
 import { useClock } from '@/hooks/useClock';
+import { notificationsKey } from '@/hooks/useNotifications';
 import { notificationService } from '@/services/notificationService';
 import { Avatar } from '@/components/ui/Avatar';
 import { DropdownMenu } from '@/components/ui/DropdownMenu';
@@ -30,7 +31,7 @@ export function TopBar() {
   const { current } = useOrganisation();
   const { setMobileNavOpen, setSearchOpen, setNotificationsOpen, setHelpOpen, pageCrumb } = useShell();
   const now = useClock();
-  const { data: notifications } = useQuery({ queryKey: ['notifications'], queryFn: () => notificationService.list() });
+  const { data: notifications } = useQuery({ queryKey: notificationsKey(current?.id), queryFn: () => notificationService.list(), enabled: !!current });
   const unread = notifications?.filter((n) => !n.read).length ?? 0;
 
   const match = findNavItem(pathname);

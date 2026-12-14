@@ -1,4 +1,4 @@
-import type { ComplianceCategory, ComplianceStatus, OperationalStatus, Priority, RequirementLevel, VerificationStatus } from '@/types/compliance';
+import type { ComplianceStatus, OperationalStatus, Priority, RequirementLevel, VerificationStatus } from '@/types/compliance';
 import type { OrganisationRole } from '@/types/auth';
 import type { DriverStatus, LicenceClass } from '@/types/fleet';
 import type { DocumentCategory, InspectionOutcome, PaymentStatus } from '@/types/records';
@@ -25,18 +25,7 @@ export const COMPLIANCE_STATUS_DESCRIPTION: Record<ComplianceStatus, string> = {
 export const REQUIREMENT_LEVEL_LABEL: Record<RequirementLevel, string> = { required: 'Required', optional: 'Optional', not_applicable: 'Not applicable' };
 export const VERIFICATION_LABEL: Record<VerificationStatus, string> = { pending: 'Pending verification', verified: 'Verified', rejected: 'Rejected' };
 
-export const COMPLIANCE_CATEGORY_LABEL: Record<ComplianceCategory, string> = {
-  vehicle_licence: 'Vehicle licence',
-  insurance: 'Insurance',
-  roadworthiness: 'Roadworthiness (VID)',
-  permit: 'Operating permit',
-  road_user_charge: 'Road user charge',
-  toll_card: 'Toll card',
-  driver_licence: 'Driver licence',
-  defensive_driving: 'Defensive driving certificate',
-  medical_certificate: 'Medical certificate',
-  documentation: 'Documentation',
-};
+export { COMPLIANCE_CATEGORY_LABEL } from '@/domain/labels';
 
 export const OPERATIONAL_STATUS_LABEL: Record<OperationalStatus, string> = {
   in_operation: 'In operation',

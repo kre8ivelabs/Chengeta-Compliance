@@ -17,6 +17,15 @@ npm run preview    # serve the production build
 
 Requires Node.js 20+.
 
+### API server
+
+`server/` holds the REST API (Node.js, Express, PostgreSQL, Prisma) with server-side tenant isolation, role checks, an append-only audit trail and private document storage. It uses the same compliance engine as the web app (`src/domain`). See [docs/BACKEND.md](docs/BACKEND.md) for setup, the security model, API coverage, tests and backup/recovery.
+
+```bash
+cd server && npm install && npm run db:migrate && npm run dev   # http://localhost:4000
+npm --prefix server test                                        # integration tests (needs PostgreSQL)
+```
+
 ## Configuration
 
 Copy `.env.example` to `.env`. Only public, non-secret values belong there — every `VITE_*` value ships in the browser bundle.

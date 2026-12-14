@@ -1,0 +1,91 @@
+import express, { type NextFunction, type Request, type Response } from 'express';
+import cookieParser from 'cookie-parser';
+import helmet from 'helmet';
+import type { Db } from './db.ts';
+import type { Env } from './env.ts';
+import { HttpError } from './errors.ts';
+import { loadSession, requireAuth, requireTenant } from './middleware/auth.ts';
+import { cors, csrf, rateLimit, requestId } from './middleware/security.ts';
+import { localStorage, type DocumentStorage } from './storage.ts';
+import { authRoutes } from './routes/auth.ts';
+import { fleetRoutes } from './routes/fleet.ts';
+import { complianceRoutes } from './routes/compliance.ts';
+import { documentDownloadRoute, documentRoutes } from './routes/documents.ts';
+import { myOrganisationsRoute, organisationRoutes, platformRoutes } from './routes/organisation.ts';
+import { healthRoutes } from './routes/health.ts';
+import { notPortedRoutes } from './routes/notPorted.ts';
+
+export interface AppDeps {
+  db: Db;
+  env: Env;
+  storage?: DocumentStorage;
+  log?: (msg: string, meta?: Record<string, unknown>) => void;
+}
+
+export function createApp({ db, env, storage = localStorage(env.STORAGE_DIR), log = defaultLog }: AppDeps) {
+  const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', env.TRUST_PROXY);
+
+  app.use(requestId);
+  app.use(helmet({ contentSecurityPolicy: { directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } }, crossOriginResourcePolicy: { policy: 'same-site' } }));
+  app.use(healthRoutes(db));
+
+  const api = express.Router();
+  api.use(cors(env.WEB_ORIGIN));
+  api.use(rateLimit({ windowMs: 60_000, max: env.RATE_LIMIT_PER_MINUTE, key: (req) => `api:${req.ip}` }));
+  api.use(express.json({ limit: '1mb' }));
+  api.use(cookieParser());
+  api.use(csrf(env.WEB_ORIGIN));
+  api.use(loadSession(db));
+
+  api.use('/auth', authRoutes(db, env));
+
+  // Signed-in routes that are not tied to one organisation.
+  api.use(requireAuth);
+  api.use(myOrganisationsRoute(db));
+  api.use(documentDownloadRoute(db, env, storage));
+  api.use('/platform', platformRoutes(db));
+
+  // Everything below is tenant data: membership (or a customer-granted support grant) is checked on every request.
+  api.use(requireTenant(db));
+  api.use(fleetRoutes(db));
+  api.use(complianceRoutes(db));
+  api.use(documentRoutes(db, env, storage));
+  api.use(organisationRoutes(db));
+  api.use(notPortedRoutes());
+  api.use((_req, _res, next) => next(new HttpError(404, 'not_found', 'This endpoint does not exist.')));
+
+  app.use('/api/v1', api);
+  app.use((_req, res) => res.status(404).json({ code: 'not_found', message: 'Not found.' }));
+
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+    const e = toHttpError(err);
+    if (e.status >= 500) log('request_failed', { requestId: req.requestId, method: req.method, path: req.path, error: err instanceof Error ? err.stack : String(err) });
+    res.status(e.status).json({ code: e.code, message: e.message, ...(e.details ? { details: e.details } : {}), ...(e.status >= 500 ? { requestId: req.requestId } : {}) });
+  });
+
+  return app;
+}
+
+function toHttpError(err: unknown): HttpError {
+  if (err instanceof HttpError) return err;
+  const e = err as { code?: string; type?: string; status?: number; meta?: { driverAdapterError?: { cause?: { constraint?: { index?: string } } } } };
+  if (e?.type === 'entity.parse.failed') return new HttpError(400, 'invalid_json', 'The request body is not valid JSON.');
+  if (e?.type === 'entity.too.large') return new HttpError(413, 'too_large', 'The request is too large.');
+  if (e?.code === 'P2002') {
+    // The constraint name is <Model>_<field>_<field>_key; report the fields other than organisationId.
+    const index = e.meta?.driverAdapterError?.cause?.constraint?.index ?? '';
+    const fields = index.replace(/_key$/, '').split('_').slice(1).filter((f) => f !== 'organisationId');
+    const details = Object.fromEntries(fields.map((f) => [f, ['This value is already in use.']]));
+    return new HttpError(409, 'conflict', 'Some values are already in use.', fields.length ? details : undefined);
+  }
+  if (e?.code === 'P2025') return new HttpError(404, 'not_found', 'Record was not found.');
+  return new HttpError(500, 'internal_error', 'Something went wrong. The error has been logged.');
+}
+
+function defaultLog(msg: string, meta?: Record<string, unknown>) {
+  // Structured logs to stdout. Never log request bodies, cookies or passwords.
+  console.error(JSON.stringify({ level: 'error', msg, at: new Date().toISOString(), ...meta }));
+}

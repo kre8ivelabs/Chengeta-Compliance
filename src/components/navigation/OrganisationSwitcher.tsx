@@ -41,7 +41,7 @@ export function OrganisationSwitcher({ collapsed }: { collapsed: boolean }) {
         >
           <span className="flex justify-center">
             <span className="flex h-8 w-8 items-center justify-center rounded-md bg-white/10 text-2xs font-semibold tracking-wide hover:bg-white/20">
-              {current?.shortName ?? '—'}
+              {current?.shortName.slice(0, 4) ?? '—'}
             </span>
           </span>
           {!collapsed && (
