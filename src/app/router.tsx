@@ -44,6 +44,7 @@ const OrganisationSettingsPage = lazy(() => import('@/features/admin/Organisatio
 const UsersPage = lazy(() => import('@/features/admin/UsersPage'));
 const BillingPage = lazy(() => import('@/features/admin/BillingPage'));
 const AuditLogPage = lazy(() => import('@/features/admin/AuditLogPage'));
+const HelpPage = lazy(() => import('@/features/support/HelpPage'));
 const PlatformPage = lazy(() => import('@/features/platform/PlatformPage'));
 const NotFoundPage = lazy(() => import('@/features/errors/NotFoundPage'));
 
@@ -73,6 +74,7 @@ const DELIVERED = new Set<string>([
   ROUTES.audit,
   ROUTES.billing,
   ROUTES.platform,
+  ROUTES.help,
 ]);
 
 const plannedModuleRoutes = ALL_NAV_ITEMS.filter((i) => !DELIVERED.has(i.path)).map((item) => ({
@@ -120,6 +122,7 @@ export const router = createBrowserRouter([
               { path: ROUTES.inspections, element: <InspectionsPage /> },
               { path: ROUTES.documents, element: <DocumentsPage /> },
               { path: ROUTES.integrations, element: <IntegrationsPage /> },
+              { path: ROUTES.help, element: <HelpPage /> },
               {
                 path: ROUTES.platform,
                 element: (
