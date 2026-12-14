@@ -14,6 +14,10 @@ import { documentDownloadRoute, documentRoutes } from './routes/documents.ts';
 import { myOrganisationsRoute, organisationRoutes, platformRoutes } from './routes/organisation.ts';
 import { healthRoutes } from './routes/health.ts';
 import { notPortedRoutes } from './routes/notPorted.ts';
+import { paymentRoutes } from './routes/payments.ts';
+import { platformPaymentRoutes } from './routes/platformPayments.ts';
+import { providerAdapters } from './payments/providers.ts';
+import { webhookRoutes } from './payments/webhooks.ts';
 
 export interface AppDeps {
   db: Db;
@@ -31,6 +35,10 @@ export function createApp({ db, env, storage = localStorage(env.STORAGE_DIR), lo
   app.use(helmet({ contentSecurityPolicy: { directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } }, crossOriginResourcePolicy: { policy: 'same-site' } }));
   app.use(healthRoutes(db));
 
+  // Provider notifications: raw body, no session or CSRF (server-to-server), verified by signature.
+  const adapters = providerAdapters(env);
+  app.use('/api/v1', webhookRoutes(db, adapters, env.RATE_LIMIT_PER_MINUTE));
+
   const api = express.Router();
   api.use(cors(env.WEB_ORIGIN));
   api.use(rateLimit({ windowMs: 60_000, max: env.RATE_LIMIT_PER_MINUTE, key: (req) => `api:${req.ip}` }));
@@ -45,6 +53,7 @@ export function createApp({ db, env, storage = localStorage(env.STORAGE_DIR), lo
   api.use(requireAuth);
   api.use(myOrganisationsRoute(db));
   api.use(documentDownloadRoute(db, env, storage));
+  api.use('/platform', platformPaymentRoutes(db, adapters));
   api.use('/platform', platformRoutes(db));
 
   // Everything below is tenant data: membership (or a customer-granted support grant) is checked on every request.
@@ -53,6 +62,7 @@ export function createApp({ db, env, storage = localStorage(env.STORAGE_DIR), lo
   api.use(complianceRoutes(db));
   api.use(documentRoutes(db, env, storage));
   api.use(organisationRoutes(db));
+  api.use(paymentRoutes(db, env, adapters));
   api.use(notPortedRoutes());
   api.use((_req, _res, next) => next(new HttpError(404, 'not_found', 'This endpoint does not exist.')));
 

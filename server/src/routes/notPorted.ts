@@ -20,6 +20,13 @@ export const NOT_PORTED = [
   '/workflows',
   '/reports',
   '/search',
+  // Payments engine: these parts run in demonstration mode only so far (see docs/BACKEND.md).
+  '/payments/overview',
+  '/payments/obligations/import',
+  '/payments/fee-schedule',
+  '/payments/quotations',
+  '/payments/reconciliation',
+  '/billing',
 ] as const;
 
 export function notPortedRoutes(): Router {

@@ -26,14 +26,14 @@ enum VerificationStatus {
 }
 
 model Organisation {
-  id         String   @id @default(uuid())
-  name       String
-  shortName  String
-  industry   String   @default("")
-  city       String   @default("")
-  country    String   @default("Zimbabwe")
-  fleetSize  String   @default("1-25")
-  createdAt  DateTime @default(now())
+  id        String   @id @default(uuid())
+  name      String
+  shortName String
+  industry  String   @default("")
+  city      String   @default("")
+  country   String   @default("Zimbabwe")
+  fleetSize String   @default("1-25")
+  createdAt DateTime @default(now())
 
   memberships   Membership[]
   vehicles      Vehicle[]
@@ -47,19 +47,19 @@ model Organisation {
 }
 
 model User {
-  id             String    @id @default(uuid())
-  email          String    @unique
-  firstName      String
-  lastName       String
-  jobTitle       String    @default("")
-  passwordHash   String
+  id            String    @id @default(uuid())
+  email         String    @unique
+  firstName     String
+  lastName      String
+  jobTitle      String    @default("")
+  passwordHash  String
   /// CHENGETA staff only. Gives no access to customer data on its own.
-  platformAdmin  Boolean   @default(false)
-  status         String    @default("active")
-  failedLogins   Int       @default(0)
-  lockedUntil    DateTime?
-  lastSignInAt   DateTime?
-  createdAt      DateTime  @default(now())
+  platformAdmin Boolean   @default(false)
+  status        String    @default("active")
+  failedLogins  Int       @default(0)
+  lockedUntil   DateTime?
+  lastSignInAt  DateTime?
+  createdAt     DateTime  @default(now())
 
   memberships Membership[]
   sessions    Session[]
@@ -81,16 +81,16 @@ model Membership {
 }
 
 model Session {
-  id         String    @id @default(uuid())
+  id        String    @id @default(uuid())
   /// SHA-256 of the session token. The token itself is only ever in the cookie.
-  tokenHash  String    @unique
-  userId     String
-  expiresAt  DateTime
-  revokedAt  DateTime?
-  createdAt  DateTime  @default(now())
-  ip         String?
-  userAgent  String?
-  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  userId    String
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+  ip        String?
+  userAgent String?
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
 }
@@ -275,4 +275,244 @@ model SupportAccessGrant {
   organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
 
   @@index([organisationId, platformUserId])
+}
+
+// ---------------------------------------------------------------------
+// Payments. Amounts are integer minor units; every row has one currency and
+// currencies are never summed together. Third-party obligations are kept
+// apart from CHENGETA's own invoices (PaymentRequest.kind).
+// ---------------------------------------------------------------------
+
+/// Who money is owed to, and how it reaches them. Configured by CHENGETA staff.
+model Beneficiary {
+  id                   String   @id
+  name                 String
+  type                 String
+  /// chengeta_collection | provider_split | beneficiary_channel | manual_transfer
+  settlement           String
+  providerId           String?
+  /// Required for provider_split: reference of the signed settlement arrangement.
+  arrangementReference String?
+  instructions         String   @default("")
+  currencies           String[]
+  active               Boolean  @default(true)
+}
+
+/// Provider configuration and evidence. Credentials are never stored here:
+/// they live only in the server environment (see src/payments/providers.ts).
+model PaymentProviderConfig {
+  id                       String    @id
+  name                     String
+  summary                  String    @default("")
+  /// demonstration | not_configured | sandbox | live
+  mode                     String    @default("not_configured")
+  channels                 String[]
+  capabilities             Json
+  currencies               String[]
+  agreementSignedAt        DateTime?
+  certificationCompletedAt DateTime?
+  liveTestPassedAt         DateTime?
+  feePercent               Float?
+  feeFixedMinor            Int?
+  updatedAt                DateTime  @updatedAt
+  updatedBy                String    @default("System")
+}
+
+model Obligation {
+  id             String    @id @default(uuid())
+  organisationId String
+  vehicleId      String?
+  vehicleLabel   String?
+  beneficiaryId  String
+  category       String
+  description    String
+  reference      String
+  amountMinor    Int
+  penaltiesMinor Int       @default(0)
+  currency       String
+  dueDate        String
+  /// Where the amount came from. Never "verified" unless a second person checked it.
+  source         String
+  sourceDetail   String    @default("")
+  verification   String    @default("unverified")
+  verifiedBy     String?
+  verifiedAt     DateTime?
+  paidMinor      Int       @default(0)
+  status         String    @default("outstanding")
+  createdById    String
+  createdBy      String
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([organisationId])
+}
+
+model PaymentRequest {
+  id                String   @id @default(uuid())
+  reference         String   @unique
+  organisationId    String
+  kind              String
+  sourceType        String
+  sourceId          String
+  sourceNumber      String
+  beneficiaryId     String
+  beneficiaryName   String
+  settlement        String
+  allocations       Json
+  amountMinor       Int
+  currency          String
+  paidMinor         Int      @default(0)
+  refundedMinor     Int      @default(0)
+  status            String
+  approvalsRequired Int      @default(0)
+  approvals         Json     @default("[]")
+  history           Json     @default("[]")
+  requestedById     String
+  requestedBy       String
+  requestedByEmail  String
+  /// Optimistic-lock counter: every state change must match the version it read.
+  version           Int      @default(0)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([organisationId])
+}
+
+model PaymentTransaction {
+  id                String    @id @default(uuid())
+  organisationId    String
+  paymentRequestId  String
+  paymentReference  String
+  providerId        String
+  providerName      String
+  mode              String
+  channel           String
+  /// Supplied by the client. The same key always returns the same transaction.
+  idempotencyKey    String
+  providerReference String?
+  checkoutUrl       String?
+  amountMinor       Int
+  currency          String
+  providerFeeMinor  Int?
+  status            String    @default("initiated")
+  confirmation      String?
+  failureReason     String?
+  recordedById      String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  confirmedAt       DateTime?
+  reconciledAt      DateTime?
+  settlementBatchId String?
+
+  @@unique([organisationId, idempotencyKey])
+  @@index([organisationId])
+  @@index([paymentRequestId])
+}
+
+/// Every provider notification, valid or not, for investigation.
+model WebhookEvent {
+  id             String   @id @default(uuid())
+  providerId     String
+  eventId        String
+  receivedAt     DateTime @default(now())
+  signatureValid Boolean
+  outcome        String
+  detail         String
+  transactionId  String?
+
+  @@index([providerId, eventId])
+}
+
+/// One row per provider event that changed state; the unique key makes replays harmless.
+model ProcessedWebhook {
+  providerId    String
+  eventId       String
+  transactionId String
+  at            DateTime @default(now())
+
+  @@id([providerId, eventId])
+}
+
+model PaymentReceipt {
+  id                String   @id @default(uuid())
+  number            String   @unique
+  organisationId    String
+  subject           String
+  subjectId         String
+  subjectNumber     String
+  beneficiaryName   String
+  amountMinor       Int
+  currency          String
+  channel           String
+  providerReference String?
+  paymentReference  String
+  transactionId     String   @unique
+  issuedAt          DateTime @default(now())
+  confirmedBy       String
+  confirmation      String
+
+  @@index([organisationId])
+}
+
+model PaymentRefund {
+  id               String    @id @default(uuid())
+  organisationId   String
+  paymentRequestId String
+  transactionId    String?
+  amountMinor      Int
+  currency         String
+  reason           String
+  status           String    @default("requested")
+  route            String
+  requestedById    String
+  requestedBy      String
+  requestedAt      DateTime  @default(now())
+  approvedBy       String?
+  approvedAt       DateTime?
+  completedAt      DateTime?
+  note             String    @default("")
+
+  @@index([organisationId])
+}
+
+model PaymentApprovalPolicy {
+  organisationId String   @id
+  data           Json
+  updatedAt      DateTime @updatedAt
+  updatedBy      String
+}
+
+/// Append-only (database trigger). Corrections are new rows pointing at the entry they reverse.
+model LedgerEntry {
+  id              String   @id @default(uuid())
+  ledger          String
+  organisationId  String?
+  at              DateTime @default(now())
+  type            String
+  reference       String
+  description     String
+  debitMinor      Int      @default(0)
+  creditMinor     Int      @default(0)
+  currency        String
+  relatedId       String?
+  correctsEntryId String?
+  createdBy       String
+
+  @@index([organisationId, ledger])
+}
+
+model Counter {
+  name  String @id
+  value Int    @default(0)
+}
+
+/// Actions by CHENGETA staff (provider evidence, beneficiaries). Append-only (database trigger).
+model PlatformAuditEvent {
+  id             String   @id @default(uuid())
+  at             DateTime @default(now())
+  actorId        String
+  actor          String
+  action         String
+  organisationId String?
+  summary        String
 }

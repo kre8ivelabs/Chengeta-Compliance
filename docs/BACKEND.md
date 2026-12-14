@@ -109,6 +109,14 @@ Implemented on the server, and covered by integration tests:
 - Audit: `GET /audit` (paged, filterable, read-only).
 - `GET/PATCH /settings`, `GET /members`, `GET /subscription`.
 - Support access: customer grants and revocation; platform organisation list; access requests.
+- Payments (the money path; see "Payments" below):
+  - obligations: record, verify (by a second person), cancel with ledger reversal;
+  - payment requests from verified obligations, one per beneficiary and currency;
+  - approval and rejection under the organisation's maker-checker policy;
+  - payment attempts with `Idempotency-Key`, status lookup, signed provider notifications;
+  - direct payments to a beneficiary's own channel, confirmed by a second person;
+  - refunds (request, approve by another person, complete), receipts, ledgers, approval policy;
+  - platform: provider evidence and modes, beneficiaries, webhook log.
 - Health checks.
 
 Not yet available on the server. These answer
@@ -117,7 +125,10 @@ instead of data:
 
 - dashboard summary, alerts and renewals, notifications;
 - insurance (insurers, brokers, claims), tolls, inspections;
-- integrations, intelligence, finance, workflows, reports, search.
+- integrations, intelligence, finance, workflows, reports, search;
+- payments centre overview, statement import, fee schedule, quotations,
+  reconciliation, and CHENGETA billing (`/billing`: subscriptions, invoices,
+  credit notes) and pricing administration.
 
 In demonstration mode all of these work in the browser from the dedicated
 mock services. The mock services define the request and response contracts
@@ -136,6 +147,47 @@ rules.
 | `rbac.test.ts` | Permission matrix for vehicle writes, verification and audit reads. Auditor is read-only. Capture is never verification. 401 without a session. |
 | `security.test.ts` | Audit immutability in the database. No audit write routes. Upload type and size checks. Private storage and signed links (other user, no session, tampered, expired, forged). Retention rules on delete. Renewal history. Validation. CSRF. Cookie flags. Lockout. Login rate limit. Security headers. CORS. Logout revocation. Plan limit. Read-only after trial. Support access (none by default; read-only; scoped; audited; revocable). Health. |
 | `env.test.ts` | Configuration validation and production safeguards. |
+| `payments.test.ts` | Unverified amounts never payable; recorder cannot verify; one request per beneficiary and currency; no double requesting; maker-checker above the limit; auditor cannot approve; `Idempotency-Key` required, replayed, and safe under concurrent duplicates; nothing paid without a signed notification; forged and stale signatures rejected and logged; replays ignored; partial, failed and retried payments; unbuilt providers refused; direct payments need a second person; refunds need a different approver and reopen obligations; ledger append-only and USD/ZWG only at the database level; tenant isolation; audit entries; only staff change providers; live mode refused without evidence; simulator refused in production. |
+
+## Payments
+
+Money is held in integer minor units. Every row has one currency (USD or
+ZWG, enforced by database constraints); balances are computed per currency
+and never added together.
+
+- **Only confirmed money counts.** A request becomes paid only through
+  `applyOutcome` (`src/payments/engine.ts`), reached from a signed provider
+  notification, a provider status lookup, or a second person confirming a
+  direct payment. A browser redirect to a "success" page changes nothing.
+- **Idempotency.** `POST /payments/requests/:id/transactions` and
+  `/direct-payments` need an `Idempotency-Key` header. The key is unique per
+  organisation in the database, so a retried or double-clicked request
+  returns the original transaction.
+- **Concurrency.** Money-changing operations run in serializable
+  transactions with retries, and payment requests carry a version that every
+  status change must match.
+- **Webhooks.** `POST /api/v1/webhooks/payments/:providerId` takes the raw
+  body, outside the session and CSRF checks, and is rate limited. Every
+  notification is logged (`WebhookEvent`), valid or not. A processed event id
+  is stored in `ProcessedWebhook` (primary key), so a replay cannot apply twice.
+- **Providers.** `src/payments/providers.ts` puts each provider behind one
+  interface. Only the built-in simulator is implemented. Paynow, Payonify,
+  Pesepay and EcoCash report whether their credentials are present in the
+  environment, but refuse payments with `503 provider_not_implemented` until
+  their integrations are built, tested in sandbox and certified. Live mode
+  also needs a signed agreement, certification and a live test recorded by
+  CHENGETA staff (`modeBlocker`). See `docs/PAYMENT_PROVIDERS.md`.
+- **Secrets.** Merchant credentials and the simulator signing key come only
+  from the server environment (`.env.*.example`). They are never stored in
+  the database, returned by the API or present in the web app.
+- **Settlement.** CHENGETA collects only its own invoices. A third party is
+  paid through a provider only under a recorded settlement arrangement
+  (`provider_split` with an arrangement reference); otherwise the customer
+  pays the beneficiary directly and records the receipt.
+- **Simulator.** `PAYMENT_SIMULATOR_ENABLED=true` (development and staging
+  only; refused in production) enables the simulator provider and
+  `POST /payments/simulator/transactions/:id/outcome`, which sends a signed
+  notification through the same receiver.
 
 ## Backup and disaster recovery
 

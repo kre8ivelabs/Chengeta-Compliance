@@ -1,6 +1,8 @@
 import { createDb } from './db.ts';
 import { hashPassword } from './security.ts';
 import { createDefaultSettings } from '../../src/domain/settings.ts';
+import { DEFAULT_PLANS } from '../../src/domain/entitlements.ts';
+import { ensureProviders } from './routes/payments.ts';
 import type { OrganisationRole } from '../../src/types/auth.ts';
 
 /**
@@ -15,13 +17,21 @@ if (!password || password.length < 12) throw new Error('Set SEED_PASSWORD (at le
 
 const db = createDb(url);
 
-/** Plan limits are configuration, editable by CHENGETA staff. Prices are left unset on purpose. */
-const PLANS = [
-  { code: 'starter', name: 'Starter', maxVehicles: 25, maxUsers: 5, features: ['compliance_register', 'documents', 'alerts'] },
-  { code: 'professional', name: 'Professional', maxVehicles: 100, maxUsers: 20, features: ['compliance_register', 'documents', 'alerts', 'workflows', 'reports', 'finance'] },
-  { code: 'enterprise', name: 'Enterprise', maxVehicles: 500, maxUsers: 100, features: ['compliance_register', 'documents', 'alerts', 'workflows', 'reports', 'finance', 'intelligence', 'integrations'] },
-  { code: 'corporate', name: 'Corporate', maxVehicles: null, maxUsers: null, features: ['compliance_register', 'documents', 'alerts', 'workflows', 'reports', 'finance', 'intelligence', 'integrations', 'multi_entity'] },
-];
+/**
+ * Plans come from the shared catalogue (src/domain/entitlements.ts): the
+ * initial proposed prices and limits, which CHENGETA staff then configure.
+ * This server enforces the included vehicle and user numbers; charging for
+ * extra vehicles runs in demonstration mode only so far.
+ */
+const PLANS = DEFAULT_PLANS.map((p) => ({
+  code: p.code,
+  name: p.name,
+  priceMinor: p.monthlyPriceMinor,
+  currency: p.monthlyPriceMinor == null ? null : p.currency,
+  maxVehicles: p.includedVehicles,
+  maxUsers: p.includedUsers,
+  features: [...p.modules],
+}));
 
 const ROLES: [OrganisationRole, string, string][] = [
   ['organisation_admin', 'admin', 'Administrator'],
@@ -37,7 +47,12 @@ const inDays = (n: number) => iso(new Date(Date.now() + n * 86_400_000));
 
 async function main() {
   const hash = await hashPassword(password!);
-  for (const p of PLANS) await db.plan.upsert({ where: { code: p.code }, create: p, update: { name: p.name, maxVehicles: p.maxVehicles, maxUsers: p.maxUsers, features: p.features } });
+  for (const p of PLANS) await db.plan.upsert({ where: { code: p.code }, create: p, update: { name: p.name, priceMinor: p.priceMinor, currency: p.currency, maxVehicles: p.maxVehicles, maxUsers: p.maxUsers, features: p.features } });
+  // Plans no longer offered stay for existing subscriptions but cannot be chosen.
+  await db.plan.updateMany({ where: { code: { notIn: PLANS.map((p) => p.code) } }, data: { active: false } });
+  // CHENGETA collects only its own invoices. Third-party beneficiaries are added by staff once arrangements exist.
+  await db.beneficiary.upsert({ where: { id: 'ben-chengeta' }, create: { id: 'ben-chengeta', name: 'CHENGETA TECHNOLOGIES', type: 'chengeta', settlement: 'chengeta_collection', currencies: ['USD', 'ZWG'] }, update: {} });
+  await ensureProviders(db);
   const professional = await db.plan.findUniqueOrThrow({ where: { code: 'professional' } });
 
   await db.user.upsert({

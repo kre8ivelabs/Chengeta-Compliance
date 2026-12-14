@@ -27,6 +27,22 @@ const schema = z.object({
   RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(10).default(300),
   /** Sign-in attempts per minute per client address. */
   LOGIN_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).default(10),
+
+  // ---- Payments. Merchant credentials exist only here, never in the database or the web app. ----
+  /** Enables the built-in payment simulator. Refused in production. */
+  PAYMENT_SIMULATOR_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+  /** HMAC key the simulator signs its notifications with. At least 32 characters when the simulator is on. */
+  PAYMENT_SIMULATOR_WEBHOOK_SECRET: z.string().optional(),
+  /** Seconds a signed notification stays valid (replay window). */
+  PAYMENT_WEBHOOK_TOLERANCE_SECONDS: z.coerce.number().int().min(30).max(900).default(300),
+  PAYNOW_INTEGRATION_ID: z.string().optional(),
+  PAYNOW_INTEGRATION_KEY: z.string().optional(),
+  PAYONIFY_API_KEY: z.string().optional(),
+  PAYONIFY_WEBHOOK_SECRET: z.string().optional(),
+  PESEPAY_INTEGRATION_KEY: z.string().optional(),
+  PESEPAY_ENCRYPTION_KEY: z.string().optional(),
+  ECOCASH_API_KEY: z.string().optional(),
+  ECOCASH_MERCHANT_CODE: z.string().optional(),
 });
 
 export type Env = z.infer<typeof schema>;
@@ -43,6 +59,8 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     if (!env.WEB_ORIGIN.startsWith('https://') || !env.PUBLIC_API_URL.startsWith('https://')) throw new Error('WEB_ORIGIN and PUBLIC_API_URL must use https in staging and production.');
     if (/[<>]/.test(env.DATABASE_URL)) throw new Error('DATABASE_URL still has a placeholder value.');
   }
+  if (env.NODE_ENV === 'production' && env.PAYMENT_SIMULATOR_ENABLED) throw new Error('PAYMENT_SIMULATOR_ENABLED must be false in production: the simulator moves no money.');
+  if (env.PAYMENT_SIMULATOR_ENABLED && (env.PAYMENT_SIMULATOR_WEBHOOK_SECRET ?? '').length < 32) throw new Error('PAYMENT_SIMULATOR_WEBHOOK_SECRET must be at least 32 characters when the simulator is enabled.');
   return env;
 }
 
