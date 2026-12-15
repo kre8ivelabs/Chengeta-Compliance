@@ -12,3 +12,12 @@ export async function queueEmail(tx: Tx, env: Env, m: { to: string; template: 'v
   await tx.outboundEmail.create({ data: { to: m.to, template: m.template, subject: m.subject, organisationId: m.organisationId ?? null } });
   return { emailSent: false as const, link: env.EMAIL_LINKS_IN_RESPONSE ? m.link : null };
 }
+
+/**
+ * Delivery providers per notification channel. In-app needs none. Email,
+ * SMS and WhatsApp stay false until a provider is configured (see WS17), so
+ * those attempts are logged as "not sent" rather than as delivered.
+ */
+export function channelProviders(_env: Env): Record<'in_app' | 'email' | 'sms' | 'whatsapp', boolean> {
+  return { in_app: true, email: false, sms: false, whatsapp: false };
+}

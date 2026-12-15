@@ -9,11 +9,6 @@ import { HttpError } from '../errors.ts';
  */
 export const NOT_PORTED = [
   '/dashboard',
-  '/alerts',
-  '/notifications',
-  '/insurance',
-  '/tolls',
-  '/inspections',
   '/integrations',
   '/intelligence',
   '/finance',

@@ -159,14 +159,31 @@ Implemented on the server, and covered by integration tests:
   - direct payments to a beneficiary's own channel, confirmed by a second person;
   - refunds (request, approve by another person, complete), receipts, ledgers, approval policy;
   - platform: provider evidence and modes, beneficiaries, webhook log.
+- Compliance operations (WS12, plan module `compliance_operations`):
+  - insurance: `GET/POST /insurance/insurers`, `PUT /insurance/insurers/:id`,
+    the same for `/insurance/brokers`, `GET/POST /insurance/claims`,
+    `POST /insurance/claims/:id/status` (claim flow enforced);
+  - tolls: `GET/POST /tolls/accounts` (no balances, never "connected"),
+    `GET/POST /tolls/transactions`, `POST /tolls/transactions/import`
+    (dry run first; duplicate references refused per account),
+    `POST /tolls/transactions/reconcile`;
+  - VID: `GET/POST /inspections`, `POST /inspections/:id/outcome` (a pass
+    captures a roadworthiness record that still needs verification),
+    `POST /inspections/:id/cancel`, `POST /inspections/:id/actions/:actionId/complete`.
+- Alerts and notifications (plan module `renewals`): `GET /alerts`,
+  `GET /alerts/summary`, `GET/PATCH /alerts/:id`, `POST /alerts/:id/acknowledge`,
+  `POST /alerts/:id/comments`, `PUT /alerts/rules`, `GET /notifications/log`,
+  `GET /notifications`, `POST /notifications/read|read-all`. Alerts are
+  reconciled from stored data with the shared rules in `src/domain/alerts.ts`
+  under a per-organisation advisory lock; email, SMS and WhatsApp attempts
+  are logged "not sent" until a provider is configured.
 - Health checks.
 
 Not yet available on the server. These answer
 `501 not_available`, and the web app shows "not available on this server"
 instead of data:
 
-- dashboard summary, alerts and renewals, notifications;
-- insurance (insurers, brokers, claims), tolls, inspections;
+- dashboard summary;
 - integrations, intelligence, finance, workflows, reports, search;
 - payments centre overview, statement import, fee schedule, quotations,
   reconciliation;
@@ -196,6 +213,7 @@ rules.
 | `imports.test.ts` | Column mapping; dry run creates nothing; duplicate fleet numbers, registrations and chassis numbers (in the file and in the register); chassis and driver validation; capacity limits; import history and failed-row CSV; permissions and tenant isolation of import history. |
 | `billing.test.ts` | Ended trial is read-only but billing stays reachable; activation waits for finance confirmation and never follows a customer report; upgrades with prorated invoices and scheduled downgrades with usage checks; only billing managers change plans; past due, suspension after the grace period and recovery on confirmed payment; issued invoices immutable when prices change (also against direct SQL); rejecting unmatched reports and voiding with a reason; full-balance confirmation; admin view restricted to finance and pricing staff. |
 | `platform.test.ts` | Ticket isolation by organisation; the full support workflow with internal notes never shown to customers, reopening and its window; support access none by default, read-only under a grant, gone after expiry; customers kept out of `/platform`; each staff role's permissions; suspension with a reason makes the organisation read-only; organisation metadata without customer records; module entitlements enforced by the API; staff account management; cross-tenant attempts by header, id and query. |
+| `operations.test.ts` | Insurance directory per organisation; claims only under a policy held for the vehicle and only along the claim flow; toll accounts never connected and without balances; duplicate transaction references refused, dry-run imports change nothing, replayed files import nothing; reconciliation needs a vehicle or a note; a VID pass creates a roadworthiness record that is still pending verification; failures need defects; alert reconciliation is idempotent and isolated; resolution needs a note; no email/SMS/WhatsApp attempt is ever logged as delivered; plan modules enforced. |
 | `payments.test.ts` | Unverified amounts never payable; recorder cannot verify; one request per beneficiary and currency; no double requesting; maker-checker above the limit; auditor cannot approve; `Idempotency-Key` required, replayed, and safe under concurrent duplicates; nothing paid without a signed notification; forged and stale signatures rejected and logged; replays ignored; partial, failed and retried payments; unbuilt providers refused; direct payments need a second person; refunds need a different approver and reopen obligations; ledger append-only and USD/ZWG only at the database level; tenant isolation; audit entries; only staff change providers; live mode refused without evidence; simulator refused in production. |
 
 ## Payments

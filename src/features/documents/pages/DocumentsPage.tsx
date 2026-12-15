@@ -19,16 +19,17 @@ import { Textarea } from '@/components/forms/Textarea';
 import { useToast } from '@/components/feedback/ToastProvider';
 import { useDeleteDocument, useDocumentDownload, useDocuments, useDrivers, useReviewDocument, useVehicles } from '@/hooks/useFleetQueries';
 import { usePermission } from '@/hooks/usePermission';
-import { DOCUMENT_CATEGORY_LABEL, VERIFICATION_LABEL } from '@/constants/labels';
+import { DOCUMENT_CATEGORY_LABEL } from '@/constants/labels';
 import { ROUTES } from '@/constants/routes';
-import type { VerificationStatus } from '@/types/compliance';
+import { DOCUMENT_LIFECYCLES, DOCUMENT_LIFECYCLE_LABEL, documentLifecycle, type DocumentLifecycle } from '@/domain/documentStatus';
 import type { DocumentCategory, DocumentMeta } from '@/types/records';
 import { errorMessage } from '@/services/api/errors';
 import { formatDate, formatDateTime } from '@/utils/format';
 import { UploadDocumentModal } from '../components/UploadDocumentModal';
 import { RegulatoryNotice } from '@/features/operations/components/RegulatoryNotice';
 
-const REVIEW_TONE: Record<VerificationStatus, BadgeTone> = { verified: 'success', pending: 'neutral', rejected: 'danger' };
+const LIFECYCLE_TONE: Record<DocumentLifecycle, BadgeTone> = { uploaded: 'neutral', under_review: 'brand', verified: 'success', rejected: 'danger', expired: 'warning' };
+const LIFECYCLE_TILE: Record<DocumentLifecycle, 'brand' | 'success' | 'warning' | 'danger' | 'neutral'> = { uploaded: 'neutral', under_review: 'brand', verified: 'success', rejected: 'danger', expired: 'warning' };
 const SCAN_LABEL: Record<DocumentMeta['scanStatus'], string> = { clean: 'Scanned clean', pending: 'Scan pending', not_configured: 'No scanner configured', infected: 'Blocked by scan' };
 const ALL_CATEGORIES = Object.keys(DOCUMENT_CATEGORY_LABEL) as DocumentCategory[];
 
@@ -36,6 +37,7 @@ interface Row extends DocumentMeta {
   subject: string;
   subjectHref: string | null;
   expired: boolean;
+  lifecycle: DocumentLifecycle;
 }
 
 function ReviewModal({ doc, onClose }: { doc: Row | null; onClose: () => void }) {
@@ -137,7 +139,7 @@ export default function DocumentsPage() {
   const { notify } = useToast();
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('');
-  const [review, setReview] = useState<VerificationStatus | ''>('');
+  const [review, setReview] = useState<DocumentLifecycle | ''>('');
   const [subjectType, setSubjectType] = useState('');
   const [reviewing, setReviewing] = useState<Row | null>(null);
   const [deleting, setDeleting] = useState<Row | null>(null);
@@ -155,6 +157,7 @@ export default function DocumentsPage() {
         subject: v ? `${v.fleetNumber} · ${v.registration}` : dr ? dr.fullName : 'Organisation',
         subjectHref: v ? `${ROUTES.vehicles}/${v.id}?tab=documents` : dr ? `${ROUTES.drivers}/${dr.id}?tab=documents` : null,
         expired: !!d.expiryDate && d.expiryDate < today,
+        lifecycle: documentLifecycle(d, today),
       };
     });
   }, [docs.data, vehicles.data, drivers.data, today]);
@@ -162,7 +165,7 @@ export default function DocumentsPage() {
   const filtered = rows.filter(
     (r) =>
       (!category || r.category === category) &&
-      (!review || r.reviewStatus === review) &&
+      (!review || r.lifecycle === review) &&
       (!subjectType || (subjectType === 'vehicle' ? !!r.vehicleId : subjectType === 'driver' ? !!r.driverId : !r.vehicleId && !r.driverId)) &&
       (!search || [r.name, r.subject, r.uploadedBy].some((s) => s.toLowerCase().includes(search.toLowerCase()))),
   );
@@ -208,14 +211,9 @@ export default function DocumentsPage() {
     { accessorKey: 'uploadedAt', header: 'Uploaded', meta: { className: 'hidden lg:table-cell' }, cell: ({ row }) => <div className="whitespace-nowrap">{formatDateTime(row.original.uploadedAt)}<span className="block text-2xs text-ink-secondary">{row.original.uploadedBy}</span></div> },
     { id: 'expiry', accessorFn: (r) => r.expiryDate ?? '', header: 'Expiry', meta: { className: 'hidden md:table-cell' }, cell: ({ row }) => (row.original.expiryDate ? <span className={row.original.expired ? 'text-danger-text' : ''}>{formatDate(row.original.expiryDate)}</span> : '—') },
     {
-      accessorKey: 'reviewStatus',
-      header: 'Review',
-      cell: ({ row }) => (
-        <div className="flex flex-wrap gap-1">
-          <Badge tone={REVIEW_TONE[row.original.reviewStatus]}>{row.original.reviewStatus === 'pending' ? 'Uploaded, not verified' : VERIFICATION_LABEL[row.original.reviewStatus]}</Badge>
-          {row.original.expired && <Badge tone="danger">Expired</Badge>}
-        </div>
-      ),
+      accessorKey: 'lifecycle',
+      header: 'Status',
+      cell: ({ row }) => <Badge tone={LIFECYCLE_TONE[row.original.lifecycle]}>{DOCUMENT_LIFECYCLE_LABEL[row.original.lifecycle]}</Badge>,
     },
     { accessorKey: 'scanStatus', header: 'Scan', meta: { className: 'hidden xl:table-cell' }, cell: ({ row }) => <span className="text-2xs text-ink-secondary">{SCAN_LABEL[row.original.scanStatus]}</span> },
     {
@@ -243,7 +241,7 @@ export default function DocumentsPage() {
     },
   ];
 
-  const count = (s: VerificationStatus) => rows.filter((r) => r.reviewStatus === s).length;
+  const count = (s: DocumentLifecycle) => rows.filter((r) => r.lifecycle === s).length;
   if (docs.error) return <ErrorState message={errorMessage(docs.error)} onRetry={() => docs.refetch()} />;
 
   return (
@@ -263,11 +261,11 @@ export default function DocumentsPage() {
       <RegulatoryNotice>
         Files are held in private storage and opened through short-lived, access-checked links; every download is recorded. Uploading does not make a requirement compliant: a document counts only once someone with verification rights has checked it.
       </RegulatoryNotice>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
         <StatTile label="Documents" value={rows.length} onClick={() => setReview('')} active={!review} />
-        <StatTile label="Uploaded, not verified" value={count('pending')} tone="neutral" onClick={() => setReview('pending')} active={review === 'pending'} />
-        <StatTile label="Verified" value={count('verified')} tone="success" onClick={() => setReview('verified')} active={review === 'verified'} />
-        <StatTile label="Rejected" value={count('rejected')} tone="danger" onClick={() => setReview('rejected')} active={review === 'rejected'} />
+        {DOCUMENT_LIFECYCLES.map((s) => (
+          <StatTile key={s} label={DOCUMENT_LIFECYCLE_LABEL[s]} value={count(s)} tone={LIFECYCLE_TILE[s]} onClick={() => setReview(s)} active={review === s} />
+        ))}
       </div>
       <Card>
         <FilterBar
@@ -283,7 +281,7 @@ export default function DocumentsPage() {
           <SearchInput value={search} onChange={setSearch} label="Search documents" placeholder="File name, vehicle, driver, uploader…" className="w-full sm:w-72" />
           <Select size="sm" aria-label="Filter by type" value={category} onChange={(e) => setCategory(e.target.value)} placeholder="All document types" options={ALL_CATEGORIES.map((c) => ({ value: c, label: DOCUMENT_CATEGORY_LABEL[c] }))} />
           <Select size="sm" aria-label="Filter by owner" value={subjectType} onChange={(e) => setSubjectType(e.target.value)} placeholder="Vehicles, drivers and organisation" options={[{ value: 'vehicle', label: 'Vehicles' }, { value: 'driver', label: 'Drivers' }, { value: 'organisation', label: 'Organisation' }]} />
-          <Select size="sm" aria-label="Filter by review" value={review} onChange={(e) => setReview(e.target.value as VerificationStatus | '')} placeholder="Any review state" options={[{ value: 'pending', label: 'Uploaded, not verified' }, { value: 'verified', label: 'Verified' }, { value: 'rejected', label: 'Rejected' }]} />
+          <Select size="sm" aria-label="Filter by status" value={review} onChange={(e) => setReview(e.target.value as DocumentLifecycle | '')} placeholder="Any status" options={DOCUMENT_LIFECYCLES.map((s) => ({ value: s, label: DOCUMENT_LIFECYCLE_LABEL[s] }))} />
         </FilterBar>
         <DataTable data={filtered} columns={columns} loading={docs.isLoading} caption="Document register" getRowId={(r) => r.id} initialSorting={[{ id: 'uploadedAt', desc: true }]} emptyTitle="No documents match these filters" />
       </Card>

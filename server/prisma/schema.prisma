@@ -42,15 +42,23 @@ model Organisation {
   suspendedReason    String?
   createdAt          DateTime @default(now())
 
-  memberships   Membership[]
-  vehicles      Vehicle[]
-  drivers       Driver[]
-  records       ComplianceRecord[]
-  documents     Document[]
-  audit         AuditEvent[]
-  settings      OrganisationSettings?
-  subscription  Subscription?
-  supportGrants SupportAccessGrant[]
+  memberships          Membership[]
+  vehicles             Vehicle[]
+  drivers              Driver[]
+  records              ComplianceRecord[]
+  documents            Document[]
+  audit                AuditEvent[]
+  settings             OrganisationSettings?
+  subscription         Subscription?
+  supportGrants        SupportAccessGrant[]
+  insurers             Insurer[]
+  brokers              Broker[]
+  claims               InsuranceClaim[]
+  tollAccounts         TollAccount[]
+  tollTransactions     TollTransaction[]
+  inspections          Inspection[]
+  alerts               Alert[]
+  notificationAttempts NotificationAttempt[]
 }
 
 model User {
@@ -781,4 +789,195 @@ model SupportAccessRequest {
   createdAt      DateTime  @default(now())
 
   @@index([organisationId])
+}
+
+// ---------------------------------------------------------------------------
+// WS12: compliance operations. Policies, licences, certificates and permits
+// stay ComplianceRecords; these tables hold what a record alone cannot.
+// ---------------------------------------------------------------------------
+
+model Insurer {
+  id             String       @id @default(uuid())
+  organisationId String
+  name           String
+  contactName    String       @default("")
+  phone          String       @default("")
+  email          String       @default("")
+  claimsPhone    String       @default("")
+  notes          String?
+  active         Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@unique([organisationId, name])
+}
+
+model Broker {
+  id             String       @id @default(uuid())
+  organisationId String
+  name           String
+  contactName    String       @default("")
+  phone          String       @default("")
+  email          String       @default("")
+  active         Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@unique([organisationId, name])
+}
+
+model InsuranceClaim {
+  id               String       @id @default(uuid())
+  organisationId   String
+  vehicleId        String
+  driverId         String?
+  /// The insurance ComplianceRecord (policy) the claim is made under.
+  policyRecordId   String
+  claimNumber      String
+  insurerReference String?
+  type             String
+  incidentDate     String
+  reportedDate     String
+  location         String
+  description      String
+  claimedMinor     Int
+  claimedCurrency  String
+  settledMinor     Int?
+  settledCurrency  String?
+  excessMinor      Int?
+  excessCurrency   String?
+  status           String       @default("reported")
+  history          Json         @default("[]")
+  documentIds      String[]     @default([])
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+  organisation     Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@unique([organisationId, claimNumber])
+  @@index([organisationId, vehicleId])
+}
+
+/// A toll or fuel-card account. No balance is stored: balances come only from a Live integration.
+model TollAccount {
+  id               String            @id @default(uuid())
+  organisationId   String
+  provider         String
+  accountReference String
+  label            String
+  createdAt        DateTime          @default(now())
+  organisation     Organisation      @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  transactions     TollTransaction[]
+
+  @@unique([organisationId, provider, accountReference])
+}
+
+model TollTransaction {
+  id                 String       @id @default(uuid())
+  organisationId     String
+  accountId          String
+  reference          String
+  /// Normalised reference; unique per account so an import never records a transaction twice.
+  referenceKey       String
+  date               String
+  location           String
+  registration       String?
+  cardNumber         String?
+  vehicleId          String?
+  category           String
+  amountMinor        Int
+  currency           String
+  /// manual | import. Never "integration" until a Live integration supplies it.
+  source             String
+  importBatchId      String?
+  receiptDocumentId  String?
+  reconciliation     String       @default("unmatched")
+  reconciliationNote String?
+  reconciledBy       String?
+  reconciledAt       DateTime?
+  createdAt          DateTime     @default(now())
+  organisation       Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  account            TollAccount  @relation(fields: [accountId], references: [id], onDelete: Restrict)
+
+  @@unique([accountId, referenceKey])
+  @@index([organisationId, date])
+}
+
+/// A VID booking and its outcome as reported by the organisation. CHENGETA does not conduct or certify inspections.
+model Inspection {
+  id                   String       @id @default(uuid())
+  organisationId       String
+  vehicleId            String
+  scheduledDate        String
+  station              String
+  bookingReference     String
+  status               String       @default("scheduled")
+  result               String?
+  completedDate        String?
+  certificateReference String?
+  certificateRecordId  String?
+  examiner             String?
+  defects              Json         @default("[]")
+  reinspectionOfId     String?
+  notes                String?
+  history              Json         @default("[]")
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+  organisation         Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@index([organisationId, vehicleId])
+}
+
+model Alert {
+  id              String       @id @default(uuid())
+  organisationId  String
+  key             String
+  kind            String
+  title           String
+  detail          String
+  category        String?
+  vehicleId       String?
+  driverId        String?
+  sourceId        String
+  /// Reminder stage: a number of days as text, "after_expiry", or null.
+  stage           String?
+  priority        String
+  status          String
+  assigneeId      String?
+  dueDate         String
+  escalationLevel Int          @default(0)
+  resolvedAt      DateTime?
+  history         Json         @default("[]")
+  comments        Json         @default("[]")
+  createdAt       DateTime
+  updatedAt       DateTime
+  organisation    Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@unique([organisationId, key])
+  @@index([organisationId, status])
+}
+
+/// One delivery attempt per channel. "not sent" is recorded honestly when no provider is configured.
+model NotificationAttempt {
+  id             String       @id @default(uuid())
+  organisationId String
+  alertId        String
+  alertTitle     String
+  channel        String
+  recipient      String
+  recipientId    String?
+  status         String
+  reason         String
+  readAt         DateTime?
+  at             DateTime     @default(now())
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@index([organisationId, at])
+  @@index([organisationId, recipientId])
+}
+
+model AlertSync {
+  organisationId String   @id
+  reconciledAt   DateTime
 }
