@@ -35,6 +35,7 @@ export async function writeAudit(db: Tx, req: Request, e: AuditInput, orgOverrid
       actor: t.auth.name,
       actorRole: actorRoleLabel(t),
       ip: req.ip ?? null,
+      requestId: req.requestId ?? null,
     },
   });
 }

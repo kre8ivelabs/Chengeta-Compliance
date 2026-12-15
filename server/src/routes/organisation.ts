@@ -72,7 +72,7 @@ export function organisationRoutes(db: Db): Router {
   // The audit trail is read-only through the API; there are no update or delete routes,
   // and the database rejects UPDATE, DELETE and TRUNCATE on the table.
   r.get('/audit', async (req, res) => {
-    const t = requirePermission(req, 'audit:read');
+    const t = requirePermission(req, 'audit.read');
     const q = parse(
       z.object({
         entity: z.string().max(40).optional(),
@@ -103,7 +103,7 @@ export function organisationRoutes(db: Db): Router {
   });
 
   r.patch('/settings', async (req, res) => {
-    const t = requirePermission(req, 'settings:manage');
+    const t = requirePermission(req, 'organisation.settings.manage');
     const body = parse(settingsPatch, req.body);
     const current = await loadSettings(db, t.orgId);
     const next: OrganisationSettings = { ...current, ...(body.patch as Partial<OrganisationSettings>), updatedAt: new Date().toISOString(), updatedBy: t.auth.name };
@@ -121,13 +121,14 @@ export function organisationRoutes(db: Db): Router {
 
   r.get('/members', async (req, res) => {
     const { orgId } = tenantOf(req);
-    const rows = await db.membership.findMany({ where: { organisationId: orgId }, include: { user: true }, orderBy: { createdAt: 'asc' } });
+    const rows = await db.membership.findMany({ where: { organisationId: orgId }, include: { user: true, customRole: true }, orderBy: { createdAt: 'asc' } });
     const data: OrganisationMember[] = rows.map((m) => ({
       id: m.userId,
       organisationId: m.organisationId,
       name: `${m.user.firstName} ${m.user.lastName}`,
       email: m.user.email,
       role: m.role,
+      customRole: m.customRole ? { id: m.customRole.id, name: m.customRole.name } : null,
       status: m.status as OrganisationMember['status'],
       department: m.department ?? undefined,
       invitedAt: m.createdAt.toISOString(),
@@ -144,8 +145,8 @@ export function organisationRoutes(db: Db): Router {
 
   // ---------- Support access (granted by the customer, never assumed) ----------
   const onlyAdmin = (req: Parameters<typeof tenantOf>[0]) => {
-    const t = requirePermission(req, 'users:manage');
-    if (t.role !== 'organisation_admin' || t.support) throw forbidden('Only an organisation administrator can manage support access.');
+    const t = requirePermission(req, 'support_access.manage');
+    if (t.support) throw forbidden('Only an organisation administrator can manage support access.');
     return t;
   };
 

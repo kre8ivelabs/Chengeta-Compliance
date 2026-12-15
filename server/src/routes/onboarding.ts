@@ -52,7 +52,7 @@ export function onboardingRoutes(db: Db): Router {
 
   /** Saves progress so onboarding can be resumed later. Steps 1–6 happen during registration. */
   r.post('/onboarding/steps/:step', async (req, res) => {
-    const t = requirePermission(req, 'settings:manage');
+    const t = requirePermission(req, 'organisation.settings.manage');
     if (t.support) throw forbidden('Support access is read-only.');
     const step = parse(z.coerce.number().int().min(7, 'Unknown step.').max(11, 'Unknown step.'), req.params.step);
     const { outcome } = parse(z.object({ outcome: z.enum(['done', 'skipped']) }), req.body);
@@ -79,7 +79,7 @@ export function onboardingRoutes(db: Db): Router {
    */
   r.post('/imports/:kind', async (req, res) => {
     const kind = parse(z.enum(['vehicles', 'drivers']), req.params.kind) as ImportKind;
-    const t = requirePermission(req, kind === 'vehicles' ? 'vehicles:write' : 'drivers:write');
+    const t = requirePermission(req, kind === 'vehicles' ? 'vehicles.create' : 'drivers.create');
     if (t.support) throw forbidden('Support access is read-only.');
     const body = parse(importBody, req.body);
     let csv: string;

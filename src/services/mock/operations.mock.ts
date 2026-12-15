@@ -1,3 +1,4 @@
+import { withCustomRoles } from './access.mock';
 /**
  * Demonstration implementations of the Phase 4 services. They enforce the same
  * permissions and validation the API will, keep history instead of
@@ -118,7 +119,7 @@ export const mockRecordQueryService = {
 
 export const mockMemberService = {
   async list(orgId: string): Promise<OrganisationMember[]> {
-    return mockDelay(getDataset(orgId).members.map((m) => ({ ...m })), 150);
+    return mockDelay(withCustomRoles(orgId, getDataset(orgId).members), 150);
   },
 };
 
@@ -128,14 +129,14 @@ export const mockSettingsService = {
     return mockDelay({ ...settings, automationRules: withDefaultRules(settings.automationRules) }, 150);
   },
   async update(orgId: string, patch: Partial<Omit<OrganisationSettings, 'updatedAt' | 'updatedBy'>>, summary: string): Promise<OrganisationSettings> {
-    requirePermission('settings:manage');
+    requirePermission('organisation.settings.manage');
     const ds = getDataset(orgId);
     ds.settings = { ...ds.settings, ...structuredClone(patch), updatedAt: nowIso(), updatedBy: currentActor().name };
     recordAudit(orgId, { entity: 'settings', entityId: orgId, vehicleId: null, driverId: null, action: 'settings_changed', summary: `${summary}.` });
     return mockDelay(structuredClone(ds.settings), 250);
   },
   async savePermitCategory(orgId: string, category: Omit<PermitCategory, 'id'> & { id?: string }): Promise<PermitCategory[]> {
-    requirePermission('settings:manage');
+    requirePermission('organisation.settings.manage');
     const ds = getDataset(orgId);
     const name = category.name.trim();
     if (name.length < 3) throw invalid('Enter a permit category name.', { name: ['Enter at least 3 characters.'] });
@@ -324,7 +325,7 @@ export const mockAlertService = {
     return mockDelay(toAlertView(ds, findAlert(ds, id)), 120);
   },
   async acknowledge(orgId: string, id: string): Promise<AlertView> {
-    requirePermission('alerts:manage');
+    requirePermission('alerts.manage');
     const ds = getDataset(orgId);
     const a = findAlert(ds, id);
     if (a.status !== 'open') throw conflict('Only open alerts can be acknowledged.');
@@ -338,7 +339,7 @@ export const mockAlertService = {
     id: string,
     patch: { status?: Exclude<AlertStatus, 'open'> | 'open'; assigneeId?: string | null; priority?: AlertPriority; dueDate?: string; note?: string },
   ): Promise<AlertView> {
-    requirePermission('alerts:manage');
+    requirePermission('alerts.manage');
     const ds = getDataset(orgId);
     const a = findAlert(ds, id);
     if (patch.assigneeId !== undefined && patch.assigneeId !== a.assigneeId) {
@@ -375,7 +376,7 @@ export const mockAlertService = {
     return mockDelay(toAlertView(ds, a), 150);
   },
   async comment(orgId: string, id: string, text: string): Promise<AlertView> {
-    requirePermission('alerts:manage');
+    requirePermission('alerts.manage');
     const body = text.trim();
     if (body.length < 2 || body.length > 1000) throw invalid('Comments must be between 2 and 1,000 characters.');
     const ds = getDataset(orgId);
@@ -391,7 +392,7 @@ export const mockAlertService = {
     return mockDelay(ds.notificationLog.slice(0, 500), 200);
   },
   async updateRules(orgId: string, rules: AutomationRule[]): Promise<AutomationRule[]> {
-    requirePermission('settings:manage');
+    requirePermission('organisation.settings.manage');
     const ds = getDataset(orgId);
     for (const r of rules) {
       if (r.escalateAfterDays != null && (!Number.isInteger(r.escalateAfterDays) || r.escalateAfterDays < 1 || r.escalateAfterDays > 90)) throw invalid('Escalation must be between 1 and 90 days.');
@@ -450,14 +451,14 @@ export const mockInsuranceService = {
     return mockDelay(getDataset(orgId).brokers.map((x) => ({ ...x })), 150);
   },
   async saveInsurer(orgId: string, input: Omit<Insurer, 'id' | 'organisationId'> & { id?: string }): Promise<Insurer> {
-    requirePermission('insurance:write');
+    requirePermission('insurance.manage');
     const ds = getDataset(orgId);
     const saved = directoryEntry(ds.insurers, input, orgId, 'ins');
     recordAudit(orgId, { entity: 'organisation', entityId: saved.id, vehicleId: null, driverId: null, action: input.id ? 'updated' : 'created', summary: `${input.id ? 'updated' : 'added'} the insurer “${saved.name}”.` });
     return mockDelay({ ...saved }, 200);
   },
   async saveBroker(orgId: string, input: Omit<Broker, 'id' | 'organisationId'> & { id?: string }): Promise<Broker> {
-    requirePermission('insurance:write');
+    requirePermission('insurance.manage');
     const ds = getDataset(orgId);
     const saved = directoryEntry(ds.brokers, input, orgId, 'brk');
     recordAudit(orgId, { entity: 'organisation', entityId: saved.id, vehicleId: null, driverId: null, action: input.id ? 'updated' : 'created', summary: `${input.id ? 'updated' : 'added'} the broker “${saved.name}”.` });
@@ -471,7 +472,7 @@ export const mockInsuranceService = {
     );
   },
   async createClaim(orgId: string, input: ClaimInput): Promise<ClaimView> {
-    requirePermission('insurance:write');
+    requirePermission('insurance.manage');
     const ds = getDataset(orgId);
     const policy = ds.records.find((r) => r.id === input.policyRecordId && r.category === 'insurance');
     if (!policy || policy.vehicleId !== input.vehicleId) throw invalid('Choose an insurance policy held for this vehicle.', { policyRecordId: ['Choose a policy for this vehicle.'] });
@@ -502,7 +503,7 @@ export const mockInsuranceService = {
     id: string,
     input: { status: ClaimStatus; note?: string; insurerReference?: string; amountSettled?: { amount: number; currency: 'USD' | 'ZWG' } },
   ): Promise<ClaimView> {
-    requirePermission('insurance:write');
+    requirePermission('insurance.manage');
     const ds = getDataset(orgId);
     const c = ds.claims.find((x) => x.id === id);
     if (!c) throw notFound('Claim');
@@ -568,7 +569,7 @@ export const mockTollService = {
     return mockDelay(getDataset(orgId).tollAccounts.map((a) => ({ ...a })), 150);
   },
   async createAccount(orgId: string, input: Pick<TollAccount, 'provider' | 'accountReference' | 'label'>): Promise<TollAccount> {
-    requirePermission('tolls:write');
+    requirePermission('tolls.manage');
     const ds = getDataset(orgId);
     if (!input.accountReference.trim() || !input.label.trim()) throw invalid('Enter the account reference and a label.');
     if (ds.tollAccounts.some((a) => a.provider === input.provider && a.accountReference.toUpperCase() === input.accountReference.trim().toUpperCase())) throw conflict('This account is already recorded.');
@@ -582,7 +583,7 @@ export const mockTollService = {
     return mockDelay(ds.transactions.map((t) => toTxView(ds, t)), 250);
   },
   async createTransaction(orgId: string, input: TollTransactionInput): Promise<TollTransactionView> {
-    requirePermission('tolls:write');
+    requirePermission('tolls.manage');
     const ds = getDataset(orgId);
     if (!ds.tollAccounts.some((a) => a.id === input.accountId)) throw invalid('Choose an account.');
     const v = validateTollRow(
@@ -598,7 +599,7 @@ export const mockTollService = {
   },
   /** Validates every row; imports only when dryRun is false. Duplicates (by reference) are never imported twice. */
   async importCsv(orgId: string, accountId: string, csv: string, dryRun: boolean): Promise<ImportResult> {
-    requirePermission('tolls:write');
+    requirePermission('tolls.manage');
     const ds = getDataset(orgId);
     if (!ds.tollAccounts.some((a) => a.id === accountId)) throw invalid('Choose an account.');
     if (csv.length > 2_000_000) throw invalid('The file is larger than 2 MB. Split it into smaller files.');
@@ -639,7 +640,7 @@ export const mockTollService = {
     );
   },
   async reconcile(orgId: string, ids: string[], input: { status: ReconciliationStatus; vehicleId?: string | null; note?: string }): Promise<number> {
-    requirePermission('tolls:write');
+    requirePermission('tolls.manage');
     const ds = getDataset(orgId);
     if (input.vehicleId && !ds.vehicles.some((v) => v.id === input.vehicleId)) throw invalid('Choose a vehicle from the register.');
     if ((input.status === 'disputed' || input.status === 'excluded') && !input.note?.trim()) throw invalid('Add a note explaining why.', { note: ['Required.'] });
@@ -700,7 +701,7 @@ export const mockInspectionService = {
     );
   },
   async book(orgId: string, input: InspectionBookingInput): Promise<InspectionView> {
-    requirePermission('inspections:write');
+    requirePermission('inspections.manage');
     const ds = getDataset(orgId);
     if (!ds.vehicles.some((v) => v.id === input.vehicleId)) throw invalid('Choose a vehicle from the register.', { vehicleId: ['Choose a vehicle.'] });
     if (!input.station.trim()) throw invalid('Enter the testing station.', { station: ['Required.'] });
@@ -731,7 +732,7 @@ export const mockInspectionService = {
     return mockDelay(toInspectionView(ds, i), 250);
   },
   async recordOutcome(orgId: string, id: string, input: InspectionOutcomeInput): Promise<InspectionView> {
-    requirePermission('inspections:write');
+    requirePermission('inspections.manage');
     const ds = getDataset(orgId);
     const i = findInspection(ds, id);
     if (i.status !== 'scheduled') throw conflict('Only a scheduled inspection can have an outcome recorded.');
@@ -780,7 +781,7 @@ export const mockInspectionService = {
     return mockDelay(toInspectionView(ds, i), 250);
   },
   async cancel(orgId: string, id: string, status: 'cancelled' | 'missed', reason: string): Promise<InspectionView> {
-    requirePermission('inspections:write');
+    requirePermission('inspections.manage');
     const ds = getDataset(orgId);
     const i = findInspection(ds, id);
     if (i.status !== 'scheduled') throw conflict('Only a scheduled inspection can be cancelled or marked missed.');
@@ -792,7 +793,7 @@ export const mockInspectionService = {
     return mockDelay(toInspectionView(ds, i), 200);
   },
   async completeAction(orgId: string, inspectionId: string, actionId: string, note: string): Promise<InspectionView> {
-    requirePermission('inspections:write');
+    requirePermission('inspections.manage');
     const ds = getDataset(orgId);
     const i = findInspection(ds, inspectionId);
     const a = i.defects.find((d) => d.id === actionId);

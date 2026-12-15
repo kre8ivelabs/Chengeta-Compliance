@@ -23,8 +23,8 @@ interface OutstandingListProps {
 }
 
 export function OutstandingList({ items, onUpdate, onReview, vehicleId = null, driverId = null }: OutstandingListProps) {
-  const canUpdate = usePermission('compliance:update');
-  const canVerify = usePermission('compliance:verify');
+  const canUpdate = usePermission('compliance.update');
+  const canVerify = usePermission('compliance.verify');
   if (items.length === 0) {
     return (
       <p className="flex items-center gap-2 rounded-lg bg-success-soft px-3.5 py-3 text-xs font-medium text-success-text">

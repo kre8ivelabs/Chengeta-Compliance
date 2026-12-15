@@ -119,8 +119,8 @@ function PolicySummary({ rows }: { rows: RecordRow[] }) {
 
 function ClaimsTab() {
   const claims = useClaims();
-  const canWrite = usePermission('insurance:write');
-  const canExport = usePermission('reports:export');
+  const canWrite = usePermission('insurance.manage');
+  const canExport = usePermission('reports.export');
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [creating, setCreating] = useState(false);
@@ -195,7 +195,7 @@ function DirectoryTab({ kind }: { kind: 'insurer' | 'broker' }) {
   const insurers = useInsurers();
   const brokers = useBrokers();
   const policies = useRecordRows(['insurance']);
-  const canWrite = usePermission('insurance:write');
+  const canWrite = usePermission('insurance.manage');
   const [editing, setEditing] = useState<{ kind: 'insurer'; value: Insurer | null } | { kind: 'broker'; value: Broker | null } | null>(null);
   const q = kind === 'insurer' ? insurers : brokers;
   const rows = (q.data ?? []) as (Insurer | Broker)[];

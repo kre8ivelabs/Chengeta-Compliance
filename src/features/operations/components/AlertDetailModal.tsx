@@ -42,7 +42,7 @@ export function AlertDetailModal({ alertId, onClose }: { alertId: string | null;
   const ack = useAcknowledgeAlert();
   const update = useUpdateAlert();
   const comment = useCommentAlert();
-  const canManage = usePermission('alerts:manage');
+  const canManage = usePermission('alerts.manage');
   const { notify } = useToast();
   const [note, setNote] = useState('');
   const [commentText, setCommentText] = useState('');

@@ -139,7 +139,7 @@ const LEDGERS = Object.keys(LEDGER_LABEL) as LedgerKey[];
 export function ReconciliationTab() {
   const rec = useReconciliation();
   const reconcile = useReconcile();
-  const canWrite = usePermission('finance:write');
+  const canWrite = usePermission('finance.manage');
   const { notify } = useToast();
   const [ledgerKey, setLedgerKey] = useState<LedgerKey>('obligations');
   const ledger = useLedger(ledgerKey);

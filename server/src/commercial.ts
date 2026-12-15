@@ -3,7 +3,7 @@ import type { Prisma, Plan as PlanRow, Subscription as SubRow, SubscriptionInvoi
 import type { Tx } from './payments/engine.ts';
 import { nextNumber, postLedger, serial } from './payments/engine.ts';
 import { HttpError } from './errors.ts';
-import { ALL_MODULES, MODULE_LABEL, addPeriod, capacityMessage, effectiveTerms, subscriptionCharge } from '../../src/domain/entitlements.ts';
+import { addPeriod, capacityMessage, effectiveTerms, subscriptionCharge } from '../../src/domain/entitlements.ts';
 import type {
   BillingPeriod,
   CommercialSettings,
@@ -21,6 +21,8 @@ import type {
   Usage,
 } from '../../src/types/commercial.ts';
 import type { Currency } from '../../src/types/compliance.ts';
+import { normaliseModules } from '../../src/domain/modules.ts';
+import { getOrganisationEntitlements, validateSubscriptionAccess } from './access/entitlements.ts';
 
 /**
  * CHENGETA's own commercial records: plans, subscriptions and invoices
@@ -43,7 +45,7 @@ export function planDto(p: PlanRow): PlanConfig {
     includedUsers: p.maxUsers,
     additionalVehicleMinor: p.additionalVehicleMinor,
     customAgreement: p.customAgreement,
-    modules: p.features.filter((f): f is ModuleKey => (ALL_MODULES as string[]).includes(f)),
+    modules: normaliseModules(p.features),
     restrictions: p.restrictions,
     trialDays: p.trialDays,
     active: p.active,
@@ -142,13 +144,18 @@ export async function usageOf(db: Db | Tx, orgId: string): Promise<Usage> {
   return { vehicles, users };
 }
 
-/** Modules the organisation may use: the plan's, adjusted by any override CHENGETA recorded. */
-export function effectiveModules(sub: SubWithPlan): ModuleKey[] {
-  const o = (sub.moduleOverrides as { add?: ModuleKey[]; remove?: ModuleKey[] } | null) ?? {};
-  const set = new Set(planDto(sub.plan).modules);
-  for (const m of o.add ?? []) set.add(m);
-  for (const m of o.remove ?? []) set.delete(m);
-  return ALL_MODULES.filter((m) => set.has(m));
+/**
+ * The plan's modules adjusted by live add-on and override rows. For the full
+ * answer (subscription state, always-available modules) use the entitlement
+ * service in server/src/access/entitlements.ts.
+ */
+export function effectiveModules(sub: SubWithPlan, adjustments: readonly { moduleId: string; effect: string; revokedAt?: Date | null; expiresAt?: Date | null }[] = []): ModuleKey[] {
+  const now = new Date();
+  const set = new Set<string>(planDto(sub.plan).modules);
+  const live = adjustments.filter((a) => !a.revokedAt && (!a.expiresAt || a.expiresAt > now));
+  for (const a of live) if (a.effect === 'grant') set.add(a.moduleId);
+  for (const a of live) if (a.effect === 'revoke') set.delete(a.moduleId);
+  return normaliseModules([...set]);
 }
 
 /** Lines for the next period at current prices and usage. */
@@ -299,14 +306,12 @@ export async function assertCapacity(db: Db, orgId: string, adding: Partial<Usag
   if (msg) throw new HttpError(402, 'plan_limit', msg);
 }
 
-/** Whether the plan includes a module. Background jobs use it to skip work the plan does not cover. */
+/** Whether the organisation may use a module now. Background jobs use it to skip work the plan does not cover. */
 export async function hasModule(db: Db, orgId: string, module: ModuleKey): Promise<boolean> {
-  const sub = await loadSubscription(db, orgId);
-  return !sub || effectiveModules(sub).includes(module);
+  return (await getOrganisationEntitlements(db, orgId)).available.includes(module);
 }
 
-export async function assertModule(db: Db, orgId: string, module: ModuleKey): Promise<void> {
-  const sub = await loadSubscription(db, orgId);
-  if (!sub) return;
-  if (!effectiveModules(sub).includes(module)) throw new HttpError(403, 'not_in_plan', `${MODULE_LABEL[module]} is not included in the ${sub.plan.name} plan. An administrator can upgrade under Subscription & Billing.`);
+/** Throws 403 not_in_plan, or 402 when the subscription state restricts the module. */
+export async function assertModule(db: Db, orgId: string, module: ModuleKey, operation: 'read' | 'write' | 'export' = 'read'): Promise<void> {
+  validateSubscriptionAccess(await getOrganisationEntitlements(db, orgId), module, operation);
 }

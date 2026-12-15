@@ -1,6 +1,6 @@
 import type { Request } from 'express';
 import type { OrganisationRole } from '../../src/types/auth.ts';
-import { roleHas, type Permission } from '../../src/domain/permissions.ts';
+import type { Permission } from '../../src/domain/permissions.ts';
 import { forbidden, unauthorised } from './errors.ts';
 
 export interface AuthContext {
@@ -18,6 +18,10 @@ export interface TenantContext {
   role: OrganisationRole;
   /** Set when a CHENGETA platform administrator acts under a support grant. */
   support: { grantId: string; scope: 'metadata' | 'metadata_and_documents'; expiresAt: Date } | null;
+  /** The member's effective permissions, resolved from the database for this request (server/src/access/rbac.ts). */
+  permissions: ReadonlySet<Permission>;
+  /** The custom role in effect, if any. */
+  customRole: { id: string; name: string } | null;
 }
 
 declare module 'express-serve-static-core' {
@@ -39,10 +43,15 @@ export function tenantOf(req: Request): TenantContext & { auth: AuthContext } {
   return { ...req.tenant, auth };
 }
 
-/** Throws 403 unless the caller's role in this organisation has the permission. */
+/** Whether the caller holds the permission in the current organisation. */
+export function hasPermission(req: Request, permission: Permission): boolean {
+  return !!req.tenant?.permissions.has(permission);
+}
+
+/** Throws 403 unless the caller holds the permission in this organisation. */
 export function requirePermission(req: Request, permission: Permission) {
   const t = tenantOf(req);
-  if (!roleHas(t.role, permission)) throw forbidden();
+  if (!t.permissions.has(permission)) throw forbidden();
   return t;
 }
 
@@ -56,5 +65,5 @@ export const ROLE_LABEL: Record<OrganisationRole, string> = {
 };
 
 export function actorRoleLabel(t: TenantContext): string {
-  return t.support ? 'CHENGETA Support (customer-approved access)' : ROLE_LABEL[t.role];
+  return t.support ? 'CHENGETA Support (customer-approved access)' : t.customRole ? t.customRole.name : ROLE_LABEL[t.role];
 }

@@ -11,6 +11,7 @@ import type {
   SubscriptionCharge,
   Usage,
 } from '../types/commercial';
+import { DEFAULT_PLAN_MODULES, MODULES, MODULE_IDS, normaliseModules } from './modules';
 
 /**
  * Plans, entitlements and subscription pricing. Used by the web app, the
@@ -18,26 +19,13 @@ import type {
  * below are the initial proposals and are changed in Platform Administration.
  */
 
-export const MODULE_LABEL: Record<ModuleKey, string> = {
-  compliance_register: 'Vehicle register, driver directory and compliance profiles',
-  documents: 'Document Centre',
-  renewals: 'Renewals, alerts and reminders',
-  compliance_operations: 'ZINARA, insurance, tolls, VID and permits',
-  traffic_fines: 'Traffic fines and enforcement (monitoring and official-portal payment handoff)',
-  workflows: 'Renewal workflows',
-  finance: 'Finance analytics and reconciliation',
-  reports: 'Reports and exports',
-  intelligence: 'Compliance intelligence',
-  integrations: 'Integrations with authorised providers',
-  api_access: 'API access',
-};
+/** Display labels for every module, from the module catalogue. */
+export const MODULE_LABEL: Record<ModuleKey, string> = Object.fromEntries(MODULE_IDS.map((m) => [m, MODULES[m].label])) as Record<ModuleKey, string>;
 
-export const ALL_MODULES = Object.keys(MODULE_LABEL) as ModuleKey[];
+/** Every module id. Plans list the modules they include; always-available modules are part of every plan. */
+export const ALL_MODULES: readonly ModuleKey[] = MODULE_IDS;
 
-const STARTER: ModuleKey[] = ['compliance_register', 'documents', 'renewals', 'compliance_operations'];
-const PROFESSIONAL: ModuleKey[] = [...STARTER, 'traffic_fines', 'workflows', 'reports'];
-const BUSINESS: ModuleKey[] = [...PROFESSIONAL, 'finance', 'intelligence', 'integrations'];
-const ENTERPRISE: ModuleKey[] = [...BUSINESS, 'api_access'];
+const { starter: STARTER, professional: PROFESSIONAL, business: BUSINESS, enterprise: ENTERPRISE } = DEFAULT_PLAN_MODULES;
 
 /** Initial proposed plans (USD). Every figure can be changed by CHENGETA without a code change. */
 export const DEFAULT_PLANS: Omit<PlanConfig, 'updatedAt' | 'updatedBy'>[] = [
@@ -52,7 +40,7 @@ export const DEFAULT_PLANS: Omit<PlanConfig, 'updatedAt' | 'updatedBy'>[] = [
     includedUsers: 5,
     additionalVehicleMinor: 300,
     customAgreement: false,
-    modules: STARTER,
+    modules: [...STARTER],
     restrictions: ['No workflows, reports or analytics', 'No provider integrations'],
     trialDays: 30,
     active: true,
@@ -69,7 +57,7 @@ export const DEFAULT_PLANS: Omit<PlanConfig, 'updatedAt' | 'updatedBy'>[] = [
     includedUsers: 15,
     additionalVehicleMinor: 250,
     customAgreement: false,
-    modules: PROFESSIONAL,
+    modules: [...PROFESSIONAL],
     restrictions: ['No finance analytics or compliance intelligence', 'No provider integrations'],
     trialDays: 30,
     active: true,
@@ -86,7 +74,7 @@ export const DEFAULT_PLANS: Omit<PlanConfig, 'updatedAt' | 'updatedBy'>[] = [
     includedUsers: 30,
     additionalVehicleMinor: 200,
     customAgreement: false,
-    modules: BUSINESS,
+    modules: [...BUSINESS],
     restrictions: ['No API access'],
     trialDays: 30,
     active: true,
@@ -103,7 +91,7 @@ export const DEFAULT_PLANS: Omit<PlanConfig, 'updatedAt' | 'updatedBy'>[] = [
     includedUsers: null,
     additionalVehicleMinor: null,
     customAgreement: true,
-    modules: ENTERPRISE,
+    modules: [...ENTERPRISE],
     restrictions: [],
     trialDays: 30,
     active: true,
@@ -129,7 +117,7 @@ export function planRank(code: PlanCode): number {
 }
 
 export function planIncludes(plan: Pick<PlanConfig, 'modules'>, module: ModuleKey): boolean {
-  return plan.modules.includes(module);
+  return normaliseModules(plan.modules).includes(module);
 }
 
 /** The limits and prices that apply to one organisation: the plan, overridden by any custom terms. */

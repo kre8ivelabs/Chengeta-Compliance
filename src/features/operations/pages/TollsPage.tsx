@@ -84,8 +84,8 @@ function txColumns(extra: ColumnDef<TollTransactionView>[] = []): ColumnDef<Toll
 function TransactionsTab() {
   const tx = useTollTransactions();
   const accounts = useTollAccounts();
-  const canWrite = usePermission('tolls:write');
-  const canExport = usePermission('reports:export');
+  const canWrite = usePermission('tolls.manage');
+  const canExport = usePermission('reports.export');
   const [search, setSearch] = useState('');
   const [account, setAccount] = useState('');
   const [category, setCategory] = useState('');
@@ -166,7 +166,7 @@ function ReconciliationTab() {
   const tx = useTollTransactions();
   const vehicles = useVehicles();
   const reconcile = useReconcileTolls();
-  const canWrite = usePermission('tolls:write');
+  const canWrite = usePermission('tolls.manage');
   const { notify } = useToast();
   const [selected, setSelected] = useState<string[]>([]);
   const [noteFor, setNoteFor] = useState<'disputed' | 'excluded' | null>(null);
@@ -268,7 +268,7 @@ function AccountsTab() {
   const accounts = useTollAccounts();
   const tx = useTollTransactions();
   const cards = useRecordRows(['toll_card']);
-  const canWrite = usePermission('tolls:write');
+  const canWrite = usePermission('tolls.manage');
   const [creating, setCreating] = useState(false);
   return (
     <div className="space-y-4">
@@ -352,7 +352,7 @@ function AccountsTab() {
 function ImportTab() {
   const accounts = useTollAccounts();
   const importer = useImportTolls();
-  const canWrite = usePermission('tolls:write');
+  const canWrite = usePermission('tolls.manage');
   const { notify } = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
   const [accountId, setAccountId] = useState('');

@@ -66,7 +66,7 @@ export const mockVehicleService = {
     return mockDelay(summariseVehicle(ds, v), 200);
   },
   async create(orgId: string, input: VehicleInput) {
-    requirePermission('vehicles:write');
+    requirePermission('vehicles.create');
     assertCapacity(orgId, { vehicles: 1 });
     await mockDelay(null, 450);
     assertUniqueVehicle(orgId, input);
@@ -78,7 +78,7 @@ export const mockVehicleService = {
     return summariseVehicle(ds, v);
   },
   async update(orgId: string, id: string, input: VehicleInput) {
-    requirePermission('vehicles:write');
+    requirePermission('vehicles.update');
     await mockDelay(null, 450);
     const ds = getDataset(orgId);
     const v = ds.vehicles.find((x) => x.id === id);
@@ -98,7 +98,7 @@ export const mockVehicleService = {
     return summariseVehicle(ds, v);
   },
   async bulkUpdateStatus(orgId: string, ids: string[], status: OperationalStatus) {
-    requirePermission('vehicles:write');
+    requirePermission('vehicles.update');
     await mockDelay(null, 400);
     const ds = getDataset(orgId);
     for (const v of ds.vehicles.filter((x) => ids.includes(x.id) && x.operationalStatus !== status)) {
@@ -155,7 +155,7 @@ export const mockDriverService = {
     return mockDelay(summariseDriver(ds, d), 200);
   },
   async create(orgId: string, input: NewDriverInput) {
-    requirePermission('drivers:write');
+    requirePermission('drivers.create');
     await mockDelay(null, 450);
     const ds = getDataset(orgId);
     if (ds.drivers.some((d) => norm(d.employeeNumber) === norm(input.employeeNumber))) {
@@ -190,7 +190,7 @@ export const mockDriverService = {
     return summariseDriver(ds, d);
   },
   async update(orgId: string, id: string, input: DriverInput) {
-    requirePermission('drivers:write');
+    requirePermission('drivers.update');
     await mockDelay(null, 400);
     const ds = getDataset(orgId);
     const d = ds.drivers.find((x) => x.id === id);
@@ -204,7 +204,7 @@ export const mockDriverService = {
     return summariseDriver(ds, d);
   },
   async assignVehicle(orgId: string, driverId: string, vehicleId: string) {
-    requirePermission('drivers:assign');
+    requirePermission('drivers.assign');
     await mockDelay(null, 350);
     const ds = getDataset(orgId);
     const v = ds.vehicles.find((x) => x.id === vehicleId);
@@ -218,7 +218,7 @@ export const mockDriverService = {
     recordAudit(orgId, { entity: 'vehicle', entityId: v.id, vehicleId: v.id, driverId, action: 'assigned', summary: 'assigned a driver to' });
   },
   async unassignVehicle(orgId: string, vehicleId: string) {
-    requirePermission('drivers:assign');
+    requirePermission('drivers.assign');
     await mockDelay(null, 300);
     const ds = getDataset(orgId);
     const v = ds.vehicles.find((x) => x.id === vehicleId);
@@ -255,7 +255,7 @@ export const mockComplianceService = {
     return mockDelay(ds.vehicles.map((v) => profileSummary(ds, v)), 300);
   },
   async updateRecord(orgId: string, recordId: string, input: RecordUpdateInput) {
-    requirePermission('compliance:update');
+    requirePermission('compliance.update');
     await mockDelay(null, 500);
     const ds = getDataset(orgId);
     const rec = ds.records.find((r) => r.id === recordId);
@@ -335,7 +335,7 @@ export const mockComplianceService = {
     return viewRecord(ds, rec);
   },
   async createRecord(orgId: string, input: RecordCreateInput) {
-    requirePermission('compliance:update');
+    requirePermission('compliance.create');
     await mockDelay(null, 500);
     const ds = getDataset(orgId);
     if (input.expiryDate <= input.issueDate) {
@@ -395,7 +395,7 @@ export const mockDocumentService = {
     input: { file: File; category: DocumentMeta['category']; vehicleId?: string | null; driverId?: string | null; recordId?: string | null; expiryDate?: string | null },
     onProgress?: (pct: number) => void,
   ): Promise<DocumentMeta> {
-    requirePermission('documents:upload');
+    requirePermission('documents.upload');
     for (let pct = 0; pct <= 100; pct += 20) {
       onProgress?.(pct);
       await mockDelay(null, 120);
@@ -433,7 +433,7 @@ export const mockDocumentService = {
    * applied to the record and all of its documents together.
    */
   async review(orgId: string, documentId: string, decision: 'verified' | 'rejected', reason?: string): Promise<DocumentMeta> {
-    requirePermission('compliance:verify');
+    requirePermission('compliance.verify');
     await mockDelay(null, 300);
     const ds = getDataset(orgId);
     const doc = ds.documents.find((d) => d.id === documentId && !d.deletedAt);
@@ -452,7 +452,7 @@ export const mockDocumentService = {
   },
   /** Soft delete under the retention policy. Documents supporting a current record cannot be deleted. */
   async remove(orgId: string, documentId: string, reason: string): Promise<void> {
-    requirePermission('documents:delete');
+    requirePermission('documents.delete');
     await mockDelay(null, 250);
     const ds = getDataset(orgId);
     const doc = ds.documents.find((d) => d.id === documentId && !d.deletedAt);

@@ -62,6 +62,8 @@ model Organisation {
   complianceChecks     ComplianceCheck[]
   fineNotices          FineNotice[]
   fineConnections      FineProviderConnection[]
+  customRoles          CustomRole[]
+  moduleEntitlements   OrganisationModuleEntitlement[]
 }
 
 model User {
@@ -94,12 +96,106 @@ model Membership {
   role           OrgRole
   status         String       @default("active")
   department     String?
+  /// When set, the member's permissions are this custom role's instead of `role`'s.
+  /// The composite key keeps the role inside the member's own organisation.
+  customRoleId   String?
   createdAt      DateTime     @default(now())
   user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  customRole     CustomRole?  @relation(fields: [customRoleId, organisationId], references: [id, organisationId], onDelete: NoAction)
 
   @@unique([userId, organisationId])
   @@index([organisationId])
+  @@index([customRoleId])
+}
+
+/// An organisation's own role: a named set of organisation permissions.
+/// Never holds platform permissions. Retired, not deleted, so history stays readable.
+model CustomRole {
+  id             String       @id @default(uuid())
+  organisationId String
+  name           String
+  description    String       @default("")
+  permissions    String[]
+  /// active | retired
+  status         String       @default("active")
+  createdById    String
+  createdBy      String
+  updatedBy      String
+  version        Int          @default(1)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  memberships    Membership[]
+
+  @@unique([id, organisationId])
+  @@unique([organisationId, name])
+  @@index([organisationId, status])
+}
+
+/// Module grants and removals for one organisation on top of its plan: purchased add-ons and
+/// overrides recorded by CHENGETA staff. Ended by setting revokedAt or expiresAt, never deleted.
+model OrganisationModuleEntitlement {
+  id             String       @id @default(uuid())
+  organisationId String
+  moduleId       String
+  /// addon | override
+  source         String
+  /// grant | revoke
+  effect         String
+  addonCode      String?
+  reason         String
+  grantedById    String?
+  grantedBy      String
+  createdAt      DateTime     @default(now())
+  expiresAt      DateTime?
+  revokedAt      DateTime?
+  revokedById    String?
+  revokedBy      String?
+  revokeReason   String?
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@index([organisationId, revokedAt])
+}
+
+/// A sellable bundle of modules that can be added to any plan. Commercial terms are agreed
+/// separately; this catalogue holds no prices.
+model ModuleAddon {
+  code        String   @id
+  name        String
+  description String   @default("")
+  modules     String[]
+  active      Boolean  @default(true)
+  version     Int      @default(1)
+  updatedAt   DateTime @default(now()) @updatedAt
+  updatedBy   String   @default("System")
+}
+
+/// Append-only record of access decisions and access changes: roles, permissions, members,
+/// entitlements, overrides, subscription access, support access, sensitive exports and refused
+/// requests. Never holds secrets, passwords, tokens or provider credentials.
+model AccessAuditEvent {
+  id             String   @id @default(uuid())
+  at             DateTime @default(now())
+  /// user | platform_staff | support | system
+  actorType      String
+  actorId        String?
+  actor          String
+  organisationId String?
+  action         String
+  resourceType   String
+  resourceId     String?
+  before         Json?
+  after          Json?
+  reason         String?
+  /// success | denied
+  outcome        String   @default("success")
+  requestId      String?
+  ip             String?
+
+  @@index([organisationId, at])
+  @@index([action, at])
+  @@index([actorId, at])
 }
 
 model Session {
@@ -240,6 +336,8 @@ model AuditEvent {
   at             DateTime     @default(now())
   changes        Json?
   ip             String?
+  /// Correlation id of the request that wrote the event (X-Request-Id).
+  requestId      String?
   organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
 
   @@index([organisationId, at])
@@ -570,6 +668,8 @@ model CommercialSettings {
   annualDiscountPercent     Int      @default(10)
   paymentTermsDays          Int      @default(14)
   pastDueGraceDays          Int      @default(14)
+  /// Subscription lifecycle access policy (src/domain/access.ts). Null means the defaults.
+  accessPolicy              Json?
   manualPaymentInstructions String?
   version                   Int      @default(1)
   updatedAt                 DateTime @default(now()) @updatedAt

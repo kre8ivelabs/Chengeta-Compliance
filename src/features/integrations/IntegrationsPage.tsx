@@ -271,7 +271,7 @@ const SUMMARY: { status: IntegrationStatus; tone: 'brand' | 'warning' | 'danger'
 
 export default function IntegrationsPage() {
   const q = useIntegrations();
-  const canManage = usePermission('integrations:manage');
+  const canManage = usePermission('integrations.manage');
   const setEnabled = useSetIntegrationEnabled();
   const { notify } = useToast();
   const [configuring, setConfiguring] = useState<Integration | null>(null);

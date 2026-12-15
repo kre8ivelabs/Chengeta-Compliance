@@ -210,7 +210,7 @@ export const mockFineService = {
 
   async create(orgId: string, input: FineNoticeInput): Promise<FineNoticeView> {
     assertModule(orgId, 'traffic_fines');
-    requirePermission('fines:write');
+    requirePermission('fines.create');
     const clean = validate(input);
     const key = normaliseNoticeReference(clean.noticeReference);
     if (store(orgId).notices.some((n) => normaliseNoticeReference(n.noticeReference) === key)) conflict('This notice reference is already recorded.');
@@ -221,7 +221,7 @@ export const mockFineService = {
 
   async importCsv(orgId: string, csv: string, dryRun: boolean): Promise<FineImportResult> {
     assertModule(orgId, 'traffic_fines');
-    requirePermission('fines:write');
+    requirePermission('fines.create');
     const { headers, rows } = csvToObjects(csv);
     const missing = ['notice_reference', 'registration', 'offence', 'offence_date', 'notice_date'].filter((h) => !headers.includes(h));
     if (missing.length) invalid(`The file is missing required columns: ${missing.join(', ')}.`);
@@ -265,7 +265,7 @@ export const mockFineService = {
 
   async update(orgId: string, id: string, input: FineNoticeInput): Promise<FineNoticeView> {
     assertModule(orgId, 'traffic_fines');
-    requirePermission('fines:write');
+    requirePermission('fines.update');
     const n = find(orgId, id);
     if (n.paymentStatus === 'paid') conflict('A paid notice cannot be changed.');
     const clean = validate(input);
@@ -293,7 +293,7 @@ export const mockFineService = {
 
   async verify(orgId: string, id: string, body: { amountVerified: boolean; driverId?: string | null; note?: string }): Promise<FineNoticeView> {
     assertModule(orgId, 'traffic_fines');
-    requirePermission('fines:verify');
+    requirePermission('fines.verify');
     const n = find(orgId, id);
     if (body.amountVerified && !n.amount) invalid('Record the amount shown on the official portal before confirming it.');
     if (body.driverId && !getDataset(orgId).drivers.some((d) => d.id === body.driverId)) notFound('Driver');
@@ -313,7 +313,7 @@ export const mockFineService = {
 
   async cancel(orgId: string, id: string, reason: string): Promise<FineNoticeView> {
     assertModule(orgId, 'traffic_fines');
-    requirePermission('fines:verify');
+    requirePermission('fines.verify');
     if (reason.trim().length < 10) invalid('Explain why the notice no longer applies (at least 10 characters).', { reason: ['At least 10 characters.'] });
     const n = find(orgId, id);
     if (n.paymentStatus === 'paid') conflict('A paid notice cannot be cancelled.');
@@ -327,7 +327,7 @@ export const mockFineService = {
   /** Starts the official-portal handoff. The same key always returns the same attempt. */
   async startPayment(orgId: string, id: string, idempotencyKey: string): Promise<FinePaymentHandoff> {
     assertModule(orgId, 'traffic_fines');
-    requirePermission('fines:pay');
+    requirePermission('fines.payment.initiate');
     if (!/^[A-Za-z0-9_-]{16,128}$/.test(idempotencyKey)) invalid('Send an Idempotency-Key header (16 to 128 letters, digits, - or _).');
     const s = store(orgId);
     const replay = s.idempotency.get(idempotencyKey);
@@ -351,7 +351,7 @@ export const mockFineService = {
 
   async setAttemptStatus(orgId: string, attemptId: string, status: 'awaiting_receipt' | 'failed' | 'cancelled', note?: string): Promise<FineNoticeView> {
     assertModule(orgId, 'traffic_fines');
-    requirePermission('fines:pay');
+    requirePermission('fines.payment.initiate');
     const n = store(orgId).notices.find((x) => x.attempts.some((a) => a.id === attemptId)) ?? notFound('Payment attempt');
     const a = n.attempts.find((x) => x.id === attemptId)!;
     if (!OPEN_ATTEMPT.includes(a.status)) conflict('This payment attempt is already closed.');
@@ -368,7 +368,7 @@ export const mockFineService = {
 
   async recordReceipt(orgId: string, id: string, body: { receiptNumber: string; amount: { amount: number; currency: Currency }; paidAt: string; documentId?: string; attemptId?: string }): Promise<{ id: string; status: 'pending_verification' }> {
     assertModule(orgId, 'traffic_fines');
-    requirePermission('fines:pay');
+    requirePermission('fines.payment.initiate');
     const n = find(orgId, id);
     if (n.paymentStatus === 'paid' || n.paymentStatus === 'cancelled') conflict(`This notice is ${n.paymentStatus}.`);
     const num = body.receiptNumber.trim();
@@ -391,7 +391,7 @@ export const mockFineService = {
 
   async reviewReceipt(orgId: string, receiptId: string, decision: 'verified' | 'rejected', reason?: string): Promise<FineNoticeView> {
     assertModule(orgId, 'traffic_fines');
-    requirePermission('fines:verify');
+    requirePermission('fines.payment.verify');
     const n = store(orgId).notices.find((x) => x.payments.some((p) => p.id === receiptId)) ?? notFound('Receipt');
     const p = n.payments.find((x) => x.id === receiptId)!;
     if (p.status !== 'pending_verification') conflict('This receipt has already been reviewed.');
@@ -421,7 +421,7 @@ export const mockFineService = {
 
   async openDispute(orgId: string, id: string, reason: string, officialReference?: string): Promise<FineNoticeDetail> {
     assertModule(orgId, 'traffic_fines');
-    requirePermission('fines:write');
+    requirePermission('fines.dispute.manage');
     if (reason.trim().length < 10) invalid('Explain the grounds for the dispute (at least 10 characters).', { reason: ['At least 10 characters.'] });
     const n = find(orgId, id);
     if (!DISPUTE_FLOW[n.disputeStatus].includes('open')) conflict('This notice already has an active or closed dispute.');
@@ -436,7 +436,7 @@ export const mockFineService = {
 
   async setDisputeStatus(orgId: string, disputeId: string, body: { status: 'under_review' | 'upheld' | 'rejected' | 'withdrawn'; note: string; officialReference?: string }): Promise<FineNoticeView> {
     assertModule(orgId, 'traffic_fines');
-    requirePermission('fines:write');
+    requirePermission('fines.dispute.manage');
     const n = store(orgId).notices.find((x) => x.disputes.some((d) => d.id === disputeId)) ?? notFound('Dispute');
     const d = n.disputes.find((x) => x.id === disputeId)!;
     if (!DISPUTE_FLOW[d.status].includes(body.status)) conflict(`A dispute that is ${d.status.replace('_', ' ')} cannot move to ${body.status.replace('_', ' ')}.`);
@@ -465,7 +465,7 @@ export const mockFineService = {
 
   async exportCsv(orgId: string): Promise<string> {
     assertModule(orgId, 'traffic_fines');
-    requirePermission('reports:export');
+    requirePermission('fines.export');
     const rows = store(orgId).notices.map((n) => refresh(orgId, n));
     recordAudit(orgId, { entity: 'fine', entityId: orgId, vehicleId: null, driverId: null, action: 'exported', summary: `exported ${rows.length} traffic notice${rows.length === 1 ? '' : 's'}.` });
     return mockDelay(fineNoticesCsv(rows), 150);
@@ -479,7 +479,7 @@ export const mockFineService = {
 
   async updateConnection(orgId: string, _code: string, body: { requestReview?: boolean; evidence?: string; credential?: string }): Promise<FineProviderView> {
     assertModule(orgId, 'traffic_fines');
-    requirePermission('integrations:manage');
+    requirePermission('integrations.manage');
     // Credentials are stored only by the API server, encrypted. The browser demonstration has nowhere safe to keep them.
     if (body.credential) fail(503, 'secret_store_not_configured', 'Credentials can be stored only on the CHENGETA server. The demonstration does not keep them.');
     const c = store(orgId).connection;
@@ -492,7 +492,7 @@ export const mockFineService = {
 
   async checkHealth(orgId: string, _code: string): Promise<FineProviderView> {
     assertModule(orgId, 'traffic_fines');
-    requirePermission('integrations:manage');
+    requirePermission('integrations.manage');
     const c = store(orgId).connection;
     Object.assign(c, { lastHealthAt: nowIso(), lastHealthStatus: 'unavailable', lastError: 'Not connected: no documented API or authorised credentials.' });
     return (await this.providers(orgId))[0]!;

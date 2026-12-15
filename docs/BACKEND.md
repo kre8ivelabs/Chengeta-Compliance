@@ -58,13 +58,14 @@ origins. No secret is committed, and the web app never receives one: the only
 | CSRF | `middleware/security.ts` | State-changing requests need `X-Requested-With: chengeta-web` (forces a CORS preflight) and a matching `Origin` when present. |
 | CORS | `middleware/security.ts` | Credentialed CORS for `WEB_ORIGIN` only. |
 | Tenant isolation | `middleware/auth.ts` (`requireTenant`), `tenant.ts` | `X-Organisation-Id` must name an organisation where the caller has an active membership. A foreign or made-up organisation gets the same 403. Every lookup filters on `organisationId`, so another organisation's record id returns 404, whether it is in the URL or the body. |
-| RBAC | `context.ts` (`requirePermission`) | Uses the shared permission matrix in `src/domain/permissions.ts`. The web app's checks are for display only; the API decides. |
-| Verification | `routes/compliance.ts` | Capturing a record or uploading a document never verifies it. Verification is a separate action needing `compliance:verify`, and it is audited. |
+| RBAC | `access/rbac.ts`, `access/middleware.ts`, `context.ts` (`requirePermission`) | Dotted permissions (`vehicles.create`, `fines.payment.verify`, …) from `src/domain/permissions.ts`, resolved from the member's default or custom role on every request. Reads need the module's read permission (`routePolicy`); writes check a route-specific permission. Custom roles cannot hold permissions their creator lacks or any platform permission. The web app's checks are for display only; the API decides. See `docs/RBAC-ENTITLEMENTS.md`. |
+| Verification | `routes/compliance.ts` | Capturing a record or uploading a document never verifies it. Verification is a separate action needing `compliance.verify` (records) or `documents.verify` (documents), and it is audited. |
 | Audit trail | `audit.ts`, migration `audit_append_only` | Append-only. A database trigger rejects `UPDATE`, `DELETE` and `TRUNCATE` on `AuditEvent`, so even code that bypasses the API cannot change history. There are no audit write routes. |
 | Documents | `routes/documents.ts`, `storage.ts` | Type is decided from file content (magic bytes), not the name or browser. Size is limited. Files are stored privately under random names with a SHA-256 checked on download. Downloads use a signed, short-lived link bound to one user and organisation, and the user's session and membership are checked again. Every link request is audited. Deletion is a soft delete, with a reason, and is blocked for documents supporting a current record. |
 | Platform roles | `src/domain/platformPermissions.ts`, `platform.ts` | Five CHENGETA staff roles (Super Administrator, Operations, Finance, Support Officer, Auditor). Every `/platform` route checks the caller's role permission on the server; sensitive actions (suspension, pricing, terms, payment confirmation, voids, staff changes) require a recorded reason of 10–500 characters and are written to the platform audit log. Public registration can never create a staff account. |
 | Support access | `routes/organisation.ts`, `routes/support.ts` | CHENGETA platform administrators have no access to customer data by default. A customer's organisation administrator grants time-limited (max 72 h), read-only access, with or without document files, and can revoke it. Every request made under a grant is written to the customer's audit trail. |
-| Plan entitlements | `commercial.ts`, `entitlements.ts` | Vehicle and user limits, plan modules (403 `not_in_plan`) and read-only states (ended trial, past due beyond the grace period, suspended, cancelled; 402) are enforced on the server. Limits and prices come from the `Plan` table and its versioned history. |
+| Plan entitlements | `access/entitlements.ts`, `access/middleware.ts`, `commercial.ts` | Every organisation route maps to one of 30 modules. Plan modules, add-ons and staff overrides (`OrganisationModuleEntitlement`) give 403 `not_in_plan` outside them. The configurable lifecycle policy gives 402 `subscription_restricted` or `subscription_inactive` by subscription state. Vehicle and user limits still apply. Limits and prices come from the `Plan` table and its versioned history and are not changed by module edits. |
+| Access audit | `access/audit.ts`, migration `module_entitlements_rbac` | Append-only `AccessAuditEvent` for role, permission, membership, entitlement and policy changes, refused requests, sensitive exports and support access, with actor type, before/after, reason and request id. Secret-like keys are redacted. |
 | CHENGETA billing | `routes/billing.ts`, `routes/platformAdmin.ts`, migration `phase7_onboarding_billing_support` | A customer's reported payment reference only marks the invoice `payment_reported`. A subscription becomes active only when CHENGETA finance confirms the money against the invoice (with a reason), which records a receipt and a ledger credit. Issued invoices are frozen by a database trigger; payments, pricing changes, subscription and ticket history are append-only. There is no customer wallet or stored balance. |
 | Headers | `app.ts` | Helmet, a `default-src 'none'` CSP for API responses, no `X-Powered-By`. |
 | Errors | `app.ts` | Clients get `{ code, message, details? }`; server errors are logged with a request id and never expose stack traces. |
@@ -116,7 +117,15 @@ Implemented on the server, and covered by integration tests:
 - `GET /organisations/mine`.
 - Members: `GET /members`, `POST /members/invitations`,
   `GET /members/invitations`, `POST /members/invitations/:id/renew|revoke`,
-  `PATCH /members/:id` (role, status; last administrator protected).
+  `PATCH /members/:id` (role, custom role, status; last administrator protected;
+  no self-change; no escalation), `GET /members/:id/access`.
+- Access: `GET /access/me`, `GET /access/permissions`, `GET /access/audit`.
+- Roles: `GET /roles`, `POST /roles`, `PATCH /roles/:id` (edit, retire, restore).
+- Platform entitlements: `GET /platform/entitlements`,
+  `PUT /platform/plans/:code/modules`, `PUT /platform/addons/:code`,
+  `GET|POST /platform/organisations/:id/entitlements`,
+  `POST /platform/organisations/:id/entitlements/:entitlementId/revoke`,
+  `PUT /platform/access-policy`, `GET /platform/access-audit`.
 - Onboarding: `GET /onboarding`, `POST /onboarding/steps/:step` (save and resume).
 - Imports: `POST /imports/vehicles|drivers` (`dryRun`, `fileName`, column
   `mapping`), `GET /imports`, `GET /imports/:id`,
@@ -178,9 +187,9 @@ Implemented on the server, and covered by integration tests:
   under a per-organisation advisory lock; email, SMS and WhatsApp attempts
   are logged "not sent" until a provider is configured.
 - Fleet compliance check (WS13): `POST /compliance/checks` (permission
-  `compliance:check`; one run at a time per organisation),
+  `compliance.check`; one run at a time per organisation),
   `GET /compliance/checks`, `GET /compliance/checks/:id`,
-  `GET /compliance/checks/:id/export.csv` (permission `reports:export`,
+  `GET /compliance/checks/:id/export.csv` (permission `compliance.export`,
   audited). Each run stores its summary, the policy in force and one
   finding per vehicle. Every finding carries its source (Live / verified,
   Imported, Manually recorded, Pending verification, Not connected,
@@ -237,6 +246,7 @@ rules.
 | `tenant-isolation.test.ts` | Foreign organisation header is rejected the same as a made-up one. Another organisation's ids in URLs and bodies return 404. Nothing in the other organisation changes. Uploads cannot target or be linked to another organisation. Audit and organisation lists are scoped. |
 | `rbac.test.ts` | Permission matrix for vehicle writes, verification and audit reads. Auditor is read-only. Capture is never verification. 401 without a session. |
 | `security.test.ts` | Audit immutability in the database. No audit write routes. Upload type and size checks. Private storage and signed links (other user, no session, tampered, expired, forged). Retention rules on delete. Renewal history. Validation. CSRF. Cookie flags. Lockout. Login rate limit. Security headers. CORS. Logout revocation. Plan limit. Read-only after trial. Support access (none by default; read-only; scoped; audited; revocable). Health. |
+| `access.test.ts` | Plan modules, legacy keys, add-ons and overrides with audit; expired overrides; customers cannot change entitlements; plan module edits keep prices and use an optimistic lock; lifecycle states (trial and past due full, suspended/cancelled/expired restricted, restore); configurable policy; Finance Officer and Auditor matrices; refused requests audited; custom roles (immediate effect, escalation refused, database CHECK on platform permissions, last administrator, retire rules, cross-organisation role refused, composite foreign key); deactivation revokes sessions; support grant read-only without exports; organisation administrators get no platform access; access audit append-only with redaction. |
 | `env.test.ts` | Configuration validation and production safeguards. |
 | `onboarding.test.ts` | Registration creates one organisation, administrator and trial and never a staff account; idempotent retries; duplicate administrator, name and registration number refused, also under a race; CORS allows `Idempotency-Key`; verification before inviting; single-use activation links; invitation acceptance, expiry, withdrawal (including from the users list); invite permissions, user limits and staff separation; last-administrator protection; password reset ends sessions; onboarding save and resume. |
 | `imports.test.ts` | Column mapping; dry run creates nothing; duplicate fleet numbers, registrations and chassis numbers (in the file and in the register); chassis and driver validation; capacity limits; import history and failed-row CSV; permissions and tenant isolation of import history. |

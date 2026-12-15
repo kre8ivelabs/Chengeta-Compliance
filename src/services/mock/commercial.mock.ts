@@ -40,6 +40,7 @@ import { addDataset, auditTarget, currentRole, getDataset, newId, recordAudit, r
 import { createEmptyDataset } from './data/generate';
 import { KNOWLEDGE_BASE } from './data/support';
 import { readMockSession } from './auth.mock';
+import { fullAdministrators, mockAccessService, withCustomRoles } from './access.mock';
 import { integrationsOf } from './integrations.mock';
 import {
   actorName,
@@ -197,7 +198,7 @@ export const mockBillingService = {
    * Downgrades and billing-period changes wait for the end of the period.
    */
   async changePlan(orgId: string, planCode: PlanCode, period?: BillingPeriod): Promise<BillingOverview> {
-    requirePermission('billing:manage');
+    requirePermission('subscription.manage');
     const sub = subscriptionOf(orgId);
     const from = planByCode(sub.planCode);
     const to = planByCode(planCode);
@@ -233,7 +234,7 @@ export const mockBillingService = {
   },
 
   async cancelScheduledChange(orgId: string): Promise<BillingOverview> {
-    requirePermission('billing:manage');
+    requirePermission('subscription.manage');
     const sub = subscriptionOf(orgId);
     if (!sub.scheduledChange) throw conflict('No plan change is scheduled.');
     const to = planByCode(sub.scheduledChange.planCode);
@@ -249,7 +250,7 @@ export const mockBillingService = {
    * on trial until CHENGETA finance confirms the payment has been received.
    */
   async activate(orgId: string, period?: BillingPeriod): Promise<BillingOverview> {
-    requirePermission('billing:manage');
+    requirePermission('subscription.manage');
     const sub = subscriptionOf(orgId);
     const plan = planByCode(sub.planCode);
     if (sub.status !== 'trialing' && sub.status !== 'expired') throw conflict('Only a trial can be activated.');
@@ -267,7 +268,7 @@ export const mockBillingService = {
   },
 
   async setCancelAtPeriodEnd(orgId: string, cancel: boolean): Promise<BillingOverview> {
-    requirePermission('billing:manage');
+    requirePermission('subscription.manage');
     requireOrgAdmin();
     const sub = subscriptionOf(orgId);
     if (sub.status !== 'active' && sub.status !== 'past_due') throw conflict('Only an active subscription can be cancelled.');
@@ -284,7 +285,7 @@ export const mockBillingService = {
    * does not mark the invoice paid: CHENGETA finance confirms receipt first.
    */
   async reportPayment(orgId: string, invoiceId: string, reference: string): Promise<BillingOverview> {
-    requirePermission('billing:manage');
+    requirePermission('subscription.invoices.pay');
     const inv = platform().invoices.find((i) => i.id === invoiceId && i.organisationId === orgId);
     if (!inv) throw notFound('Invoice');
     const ref = reference.trim();
@@ -417,7 +418,7 @@ export const mockOnboardingService = {
     return mockDelay(onboardingView(orgId), 150);
   },
   async mark(orgId: string, step: number, outcome: 'done' | 'skipped'): Promise<OnboardingView> {
-    requirePermission('settings:manage');
+    requirePermission('organisation.settings.manage');
     if (!Number.isInteger(step) || step < 7 || step > 11) throw invalid('Unknown step.');
     const ds = getDataset(orgId);
     const st = ds.settings.onboarding ?? { completedSteps: [], skippedSteps: [], completedAt: null };
@@ -433,7 +434,7 @@ export const mockOnboardingService = {
 
   /** Validates (dryRun) or imports vehicles or drivers from CSV. Only valid rows are created. */
   async importFleet(orgId: string, kind: ImportKind, rawCsv: string, dryRun: boolean, opts: { fileName?: string; mapping?: ImportColumnMapping | null } = {}): Promise<FleetImportResult> {
-    requirePermission(kind === 'vehicles' ? 'vehicles:write' : 'drivers:write');
+    requirePermission(kind === 'vehicles' ? 'vehicles.create' : 'drivers.create');
     const ds = getDataset(orgId);
     let csv: string;
     try {
@@ -503,9 +504,6 @@ export const mockOnboardingService = {
 // Users and roles, audit log
 // =====================================================================
 
-function activeAdmins(orgId: string) {
-  return getDataset(orgId).members.filter((m) => m.role === 'organisation_admin' && m.status === 'active');
-}
 
 function currentEmail(): string | null {
   return readMockSession()?.user.email ?? null;
@@ -518,7 +516,7 @@ export const mockUserAdminService = {
    */
   /** Issues a fresh invitation link for someone who has not accepted yet; the old link stops working. */
   async renewInvitation(orgId: string, memberId: string): Promise<{ email: string; url: string; emailSent: false }> {
-    requirePermission('users:manage');
+    requirePermission('users.invite');
     const m = getDataset(orgId).members.find((x) => x.id === memberId);
     if (!m) throw notFound('Member');
     if (m.status !== 'invited') throw conflict('This person has already accepted or the invitation was withdrawn.');
@@ -527,7 +525,7 @@ export const mockUserAdminService = {
   },
 
   async invite(orgId: string, invitations: Invitation[]): Promise<{ invited: OrganisationMember[]; links: { email: string; url: string }[]; emailSent: false }> {
-    requirePermission('users:manage');
+    requirePermission('users.invite');
     const ds = getDataset(orgId);
     if (!invitations.length) throw invalid('Add at least one person to invite.');
     const errors: Record<string, string[]> = {};
@@ -551,31 +549,28 @@ export const mockUserAdminService = {
     return mockDelay({ invited: clone(invited), links, emailSent: false }, 400);
   },
 
-  async changeRole(orgId: string, memberId: string, role: OrganisationRole): Promise<OrganisationMember> {
-    requirePermission('users:manage');
+  /** Changes a member's default role and/or custom role. `customRoleId` undefined keeps the current custom role; null removes it. */
+  async changeRole(orgId: string, memberId: string, role?: OrganisationRole, customRoleId?: string | null): Promise<OrganisationMember> {
+    if (role !== undefined && !(role in ROLE_LABEL)) throw invalid('Choose a role.');
     const ds = getDataset(orgId);
     const m = ds.members.find((x) => x.id === memberId);
     if (!m) throw notFound('User');
-    if (!(role in ROLE_LABEL)) throw invalid('Choose a role.');
-    if (m.email === currentEmail()) throw conflict('You cannot change your own role. Ask another administrator.');
-    if (m.role === 'organisation_admin' && role !== 'organisation_admin' && m.status === 'active' && activeAdmins(orgId).length <= 1) {
-      throw conflict('An organisation needs at least one active administrator.');
-    }
-    if (m.role === role) return clone(m);
-    const from = m.role;
-    m.role = role;
-    audit(orgId, { entity: 'user', entityId: m.id, action: 'role_changed', summary: `changed ${m.name}’s role from ${ROLE_LABEL[from]} to ${ROLE_LABEL[role]}.`, changes: [{ field: 'Role', from: ROLE_LABEL[from], to: ROLE_LABEL[role] }] });
-    return mockDelay(clone(m), 250);
+    const before = withCustomRoles(orgId, [m])[0]!;
+    const fromLabel = before.customRole?.name ?? ROLE_LABEL[before.role];
+    const updated = await mockAccessService.assignRole(orgId, memberId, { role, customRoleId });
+    const toLabel = updated.customRole?.name ?? ROLE_LABEL[updated.role];
+    if (fromLabel !== toLabel) audit(orgId, { entity: 'user', entityId: m.id, action: 'role_changed', summary: `changed ${m.name}’s role from ${fromLabel} to ${toLabel}.`, changes: [{ field: 'Role', from: fromLabel, to: toLabel }] });
+    return updated;
   },
 
   async setStatus(orgId: string, memberId: string, status: 'active' | 'deactivated'): Promise<OrganisationMember> {
-    requirePermission('users:manage');
+    requirePermission('users.deactivate');
     const ds = getDataset(orgId);
     const m = ds.members.find((x) => x.id === memberId);
     if (!m) throw notFound('User');
     if (m.email === currentEmail()) throw conflict('You cannot deactivate your own account.');
     if (status === 'deactivated') {
-      if (m.role === 'organisation_admin' && m.status === 'active' && activeAdmins(orgId).length <= 1) throw conflict('An organisation needs at least one active administrator.');
+      if (m.role === 'organisation_admin' && m.status === 'active' && fullAdministrators(orgId).some((a) => a.id === m.id) && fullAdministrators(orgId).length <= 1) throw conflict('An organisation needs at least one active administrator.');
       if (m.status === 'deactivated') return clone(m);
       const was = m.status;
       m.status = 'deactivated';
@@ -602,7 +597,7 @@ export interface AuditQuery {
 export const mockAuditService = {
   /** The organisation's audit trail. Read-only: there is no way to change or delete entries. */
   async list(orgId: string, q: AuditQuery = {}): Promise<(AuditEvent & { target: string })[]> {
-    requirePermission('audit:read');
+    requirePermission('audit.read');
     const ds = getDataset(orgId);
     const text = q.q?.trim().toLowerCase();
     const rows = ds.audit
@@ -689,7 +684,7 @@ export const mockSupportService = {
     return mockDelay(platform().tickets.filter((t) => t.organisationId === orgId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(customerView), 200);
   },
   async create(orgId: string, input: NewTicketInput): Promise<SupportTicket> {
-    requirePermission('support:write');
+    requirePermission('support.write');
     const errors: Record<string, string[]> = {};
     if (input.subject.trim().length < 5) errors.subject = ['Describe the issue in a few words (at least 5 characters).'];
     if (input.description.trim().length < 20) errors.description = ['Give some detail (at least 20 characters).'];
@@ -720,7 +715,7 @@ export const mockSupportService = {
     return mockDelay(clone(t), 350);
   },
   async comment(orgId: string, ticketId: string, text: string, attachments: TicketAttachment[]): Promise<SupportTicket> {
-    requirePermission('support:write');
+    requirePermission('support.write');
     const t = findTicket(ticketId, orgId);
     if (t.status === 'closed' || t.status === 'resolved') throw conflict('This ticket is resolved or closed. Reopen it, or open a new ticket and mention this one.');
     if (text.trim().length < 2) throw invalid('Write a reply.', { text: ['Write a reply.'] });
@@ -733,7 +728,7 @@ export const mockSupportService = {
     return mockDelay(customerView(t), 250);
   },
   async reopen(orgId: string, ticketId: string, reason: string): Promise<SupportTicket> {
-    requirePermission('support:write');
+    requirePermission('support.write');
     const t = findTicket(ticketId, orgId);
     if (!customerView(t).canReopen) throw conflict(`Only tickets resolved in the last ${TICKET_REOPEN_DAYS} days can be reopened. Open a new ticket instead.`);
     if (reason.trim().length < 5) throw invalid('Say why the issue is not resolved.', { reason: ['Say why the issue is not resolved.'] });
@@ -745,7 +740,7 @@ export const mockSupportService = {
     return mockDelay(customerView(t), 250);
   },
   async close(orgId: string, ticketId: string): Promise<SupportTicket> {
-    requirePermission('support:write');
+    requirePermission('support.write');
     const t = findTicket(ticketId, orgId);
     if (t.status === 'closed') throw conflict('This ticket is already closed.');
     t.status = 'closed';
@@ -827,10 +822,13 @@ export const mockSupportAccessService = {
 function modulesUsed(orgId: string): ModuleKey[] {
   const ds = getDataset(orgId);
   const used: ModuleKey[] = [];
-  if (ds.vehicles.length || ds.drivers.length) used.push('compliance_register');
+  if (ds.vehicles.length) used.push('vehicles');
+  if (ds.drivers.length) used.push('drivers');
   if (ds.documents.length) used.push('documents');
   if (ds.alerts.length) used.push('renewals');
-  if (ds.claims.length || ds.transactions.length || ds.inspections.length) used.push('compliance_operations');
+  if (ds.claims.length) used.push('insurance');
+  if (ds.transactions.length) used.push('tolls');
+  if (ds.inspections.length) used.push('inspections');
   if (ds.workflows.length) used.push('workflows');
   if (ds.exchangeRates.length) used.push('finance');
   if (ds.audit.some((a) => a.entity === 'report')) used.push('reports');

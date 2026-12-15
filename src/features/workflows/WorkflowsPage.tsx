@@ -18,6 +18,7 @@ import { Textarea } from '@/components/forms/Textarea';
 import { Checkbox } from '@/components/forms/Checkbox';
 import { useToast } from '@/components/feedback/ToastProvider';
 import { useAuth } from '@/app/contexts/AuthContext';
+import { useAccessProfile } from '@/hooks/useAccess';
 import { useCancelWorkflow, useCompleteWorkflowStep, useUpdateWorkflowTemplate, useWorkflows, useWorkflowTemplates } from '@/hooks/useAnalyticsQueries';
 import { usePermission } from '@/hooks/usePermission';
 import { useTabParam } from '@/hooks/useTabParam';
@@ -33,7 +34,9 @@ import type { WorkflowTemplate } from '@/domain/workflows';
 const TABS = ['active', 'closed', 'templates'] as const;
 
 function StepList({ w, onComplete }: { w: WorkflowView; onComplete: (stepId: string, note: string) => Promise<void> }) {
-  const { user } = useAuth();
+  const { user: authUser } = useAuth();
+  const orgRole = useAccessProfile().data?.role;
+  const user = authUser ? { ...authUser, role: orgRole ?? authUser.role } : null;
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -106,7 +109,7 @@ function StepList({ w, onComplete }: { w: WorkflowView; onComplete: (stepId: str
 
 function WorkflowCard({ w, open, onToggle, onCancel }: { w: WorkflowView; open: boolean; onToggle: () => void; onCancel: () => void }) {
   const complete = useCompleteWorkflowStep();
-  const canManage = usePermission('alerts:manage');
+  const canManage = usePermission('alerts.manage');
   const { notify } = useToast();
   const next = w.steps.find((s) => s.isNext);
   return (
@@ -254,8 +257,10 @@ export default function WorkflowsPage() {
   const [params, setParams] = useSearchParams();
   const q = useWorkflows();
   const templates = useWorkflowTemplates();
-  const { user } = useAuth();
-  const canSettings = usePermission('settings:manage');
+  const { user: authUser } = useAuth();
+  const orgRole = useAccessProfile().data?.role;
+  const user = authUser ? { ...authUser, role: orgRole ?? authUser.role } : null;
+  const canSettings = usePermission('organisation.settings.manage');
   const [onlyMine, setOnlyMine] = useState(false);
   const [openId, setOpenId] = useState<string | null>(params.get('workflow'));
   const [cancelling, setCancelling] = useState<WorkflowView | null>(null);

@@ -181,8 +181,8 @@ export default function FinancePage() {
   const [range, setRange] = useState(rangeFor('12m'));
   const [scope, setScope] = useState<Scope>({});
   const q = useFinance({ ...scope, ...range });
-  const canFinance = usePermission('finance:write');
-  const canExport = usePermission('reports:export');
+  const canFinance = usePermission('finance.manage');
+  const canExport = usePermission('reports.export');
   const { notify } = useToast();
   const [rateOpen, setRateOpen] = useState(false);
   const [source, setSource] = useState('');

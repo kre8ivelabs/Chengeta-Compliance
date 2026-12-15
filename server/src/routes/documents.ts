@@ -66,7 +66,7 @@ export function documentRoutes(db: Db, env: Env, storage: DocumentStorage): Rout
       next();
     });
   }, async (req, res) => {
-    const t = requirePermission(req, 'documents:upload');
+    const t = requirePermission(req, 'documents.upload');
     await assertWritable(db, t.orgId);
     if (!req.file) throw invalid('Choose a file to upload.', { file: ['Choose a file to upload.'] });
     const fields = parse(uploadFields, req.body);
@@ -113,7 +113,7 @@ export function documentRoutes(db: Db, env: Env, storage: DocumentStorage): Rout
   });
 
   r.post('/documents/:id/review', async (req, res) => {
-    const t = requirePermission(req, 'compliance:verify');
+    const t = requirePermission(req, 'documents.verify');
     const body = parse(reviewDecision, req.body);
     const doc = await findDocument(db, t.orgId, req.params.id);
     const rec = doc.recordId ? await db.complianceRecord.findFirst({ where: { id: doc.recordId, organisationId: t.orgId, current: true } }) : null;
@@ -126,7 +126,7 @@ export function documentRoutes(db: Db, env: Env, storage: DocumentStorage): Rout
   });
 
   r.delete('/documents/:id', async (req, res) => {
-    const t = requirePermission(req, 'documents:delete');
+    const t = requirePermission(req, 'documents.delete');
     const { reason } = parse(z.object({ reason: z.string().trim().min(3, 'Give a reason.').max(300) }), req.body);
     const doc = await findDocument(db, t.orgId, req.params.id);
     if (doc.recordId && (await db.complianceRecord.count({ where: { id: doc.recordId, organisationId: t.orgId, current: true } }))) {

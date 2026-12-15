@@ -41,7 +41,7 @@ export default function InspectionsPage() {
   const [tab, setTab] = useTabParam(TABS, 'schedule');
   const inspections = useInspections();
   const certificates = useRecordRows(['roadworthiness']);
-  const canWrite = usePermission('inspections:write');
+  const canWrite = usePermission('inspections.manage');
   const [booking, setBooking] = useState<BookingPreset | null>(null);
   const [outcome, setOutcome] = useState<InspectionView | null>(null);
   const [cancelling, setCancelling] = useState<InspectionView | null>(null);

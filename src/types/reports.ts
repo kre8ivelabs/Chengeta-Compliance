@@ -70,5 +70,5 @@ export const REPORTS: ReportDefinition[] = [
   { id: 'toll_expenditure', title: 'Toll expenditure and reconciliation', description: 'Toll spend by vehicle per currency, with unmatched and disputed transactions.', uses: { scope: true, dateRange: true, horizon: false } },
   { id: 'inspection_history', title: 'VID inspection history', description: 'Inspections in the period with results, certificate references and open corrective actions.', uses: { scope: true, dateRange: true, horizon: false } },
   { id: 'compliance_expenditure', title: 'Compliance expenditure', description: 'Recorded payments by category and department, per currency.', uses: { scope: true, dateRange: true, horizon: false } },
-  { id: 'audit_trail', title: 'Audit trail', description: 'Every recorded change in the period: who, what and when.', uses: { scope: false, dateRange: true, horizon: false }, permission: 'audit:read' },
+  { id: 'audit_trail', title: 'Audit trail', description: 'Every recorded change in the period: who, what and when.', uses: { scope: false, dateRange: true, horizon: false }, permission: 'audit.read' },
 ];

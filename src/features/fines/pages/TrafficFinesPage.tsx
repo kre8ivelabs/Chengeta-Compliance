@@ -215,8 +215,8 @@ const EMPTY: Filters = { q: '', paymentStatus: '', verification: '', disputeStat
 
 function NoticesTab({ filters, setFilters, onOpen }: { filters: Filters; setFilters: (f: Filters) => void; onOpen: (id: string) => void }) {
   const list = useFineNotices({ verification: filters.verification || undefined, paymentStatus: filters.paymentStatus || undefined, disputeStatus: filters.disputeStatus || undefined });
-  const canWrite = usePermission('fines:write');
-  const canExport = usePermission('reports:export');
+  const canWrite = usePermission('fines.create');
+  const canExport = usePermission('fines.export');
   const org = useOrgId();
   const { notify } = useToast();
   const [creating, setCreating] = useState(false);
@@ -336,7 +336,7 @@ function PaymentsTab({ onOpen }: { onOpen: (id: string) => void }) {
 
 function ImportTab() {
   const importer = useImportFines();
-  const canWrite = usePermission('fines:write');
+  const canWrite = usePermission('fines.create');
   const { notify } = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
   const [csv, setCsv] = useState('');
@@ -440,7 +440,7 @@ function ProviderTab() {
   const providers = useFineProviders();
   const update = useUpdateFineConnection();
   const check = useCheckFineProvider();
-  const canManage = usePermission('integrations:manage');
+  const canManage = usePermission('integrations.manage');
   const { notify } = useToast();
   const p = providers.data?.[0];
   const [evidence, setEvidence] = useState<string | null>(null);

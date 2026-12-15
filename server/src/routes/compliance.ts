@@ -21,7 +21,7 @@ const label = (c: string) => COMPLIANCE_CATEGORY_LABEL[c as ComplianceCategory].
  * and every live document that supports it.
  */
 export async function applyVerification(tx: Tx, req: Request, rec: RecordRow, decision: 'verified' | 'rejected', reason?: string) {
-  const t = requirePermission(req, 'compliance:verify');
+  const t = requirePermission(req, 'compliance.verify');
   const at = new Date();
   const updated = await tx.complianceRecord.update({
     where: { id: rec.id },
@@ -127,10 +127,10 @@ export function complianceRoutes(db: Db): Router {
   });
 
   r.post('/compliance/records', async (req, res) => {
-    const t = requirePermission(req, 'compliance:update');
+    const t = requirePermission(req, 'compliance.create');
     await assertWritable(db, t.orgId);
     const input = parse(recordCreateInput, req.body);
-    if (input.verified) requirePermission(req, 'compliance:verify');
+    if (input.verified) requirePermission(req, 'compliance.verify');
     if (input.vehicleId) await findVehicle(db, t.orgId, input.vehicleId);
     if (input.driverId) await findDriver(db, t.orgId, input.driverId);
     const existing = await db.complianceRecord.findMany({ where: { organisationId: t.orgId, current: true, category: input.category, vehicleId: input.vehicleId, driverId: input.driverId } });
@@ -162,10 +162,10 @@ export function complianceRoutes(db: Db): Router {
   });
 
   const update = (mode: 'renewal' | 'correction') => async (req: Request<{ id: string }>, res: import('express').Response) => {
-    const t = requirePermission(req, 'compliance:update');
+    const t = requirePermission(req, 'compliance.update');
     await assertWritable(db, t.orgId);
     const input = parse(recordUpdateInput, { ...req.body, mode });
-    if (input.verified) requirePermission(req, 'compliance:verify');
+    if (input.verified) requirePermission(req, 'compliance.verify');
     const rec = await findRecord(db, t.orgId, req.params.id);
     if (!rec.current) throw new HttpError(409, 'superseded', 'This record has been superseded. Update the current record instead.');
     const result = await db.$transaction(async (tx) => {
@@ -227,7 +227,7 @@ export function complianceRoutes(db: Db): Router {
   r.post('/compliance/records/:id/correct', update('correction'));
 
   r.post('/compliance/records/:id/verification', async (req, res) => {
-    const t = requirePermission(req, 'compliance:verify');
+    const t = requirePermission(req, 'compliance.verify');
     const body = parse(reviewDecision, req.body);
     const rec = await findRecord(db, t.orgId, req.params.id);
     if (!rec.current) throw new HttpError(409, 'superseded', 'Only the current record can be reviewed.');

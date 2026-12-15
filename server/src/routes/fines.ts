@@ -6,7 +6,6 @@ import type { FineNotice as NoticeRow, Prisma } from '../../generated/client.ts'
 import { requirePermission, tenantOf } from '../context.ts';
 import { writeAudit } from '../audit.ts';
 import { conflict, forbidden, HttpError, invalid, notFound } from '../errors.ts';
-import { assertModule } from '../commercial.ts';
 import { assertWritable } from '../entitlements.ts';
 import { loadSettings } from '../evaluation.ts';
 import { channelProviders } from '../email.ts';
@@ -139,7 +138,6 @@ export function fineRoutes(db: Db, env: Env): Router {
   const r = Router();
   r.use('/fines', async (req, _res, next) => {
     try {
-      await assertModule(db, req.tenant!.orgId, 'traffic_fines');
       if (req.method !== 'GET') await assertWritable(db, req.tenant!.orgId);
       next();
     } catch (e) {
@@ -214,7 +212,7 @@ export function fineRoutes(db: Db, env: Env): Router {
   });
 
   r.get('/fines/export.csv', async (req, res) => {
-    const t = requirePermission(req, 'reports:export');
+    const t = requirePermission(req, 'fines.export');
     const [rows, l] = await Promise.all([db.fineNotice.findMany({ where: { organisationId: t.orgId }, orderBy: { noticeDate: 'desc' } }), labels(db, t.orgId)]);
     await writeAudit(db, req, { entity: 'fine', entityId: t.orgId, action: 'exported', summary: `exported ${rows.length} traffic notice${rows.length === 1 ? '' : 's'}.` });
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
@@ -246,7 +244,7 @@ export function fineRoutes(db: Db, env: Env): Router {
     });
 
   r.post('/fines/notices', async (req, res) => {
-    const t = requirePermission(req, 'fines:write');
+    const t = requirePermission(req, 'fines.create');
     const input = parse(noticeInput, req.body);
     if (await db.fineNotice.findFirst({ where: { organisationId: t.orgId, referenceKey: normaliseNoticeReference(input.noticeReference) } })) throw conflict('This notice reference is already recorded.');
     const l = await labels(db, t.orgId);
@@ -260,7 +258,7 @@ export function fineRoutes(db: Db, env: Env): Router {
   });
 
   r.post('/fines/notices/import', async (req, res) => {
-    const t = requirePermission(req, 'fines:write');
+    const t = requirePermission(req, 'fines.create');
     const body = parse(z.object({ csv: z.string().max(2_000_000), dryRun: z.boolean().default(true) }), req.body);
     const { headers, rows } = csvToObjects(body.csv);
     const missing = ['notice_reference', 'registration', 'offence', 'offence_date', 'notice_date'].filter((h) => !headers.includes(h));
@@ -300,7 +298,7 @@ export function fineRoutes(db: Db, env: Env): Router {
   });
 
   r.patch('/fines/notices/:id', async (req, res) => {
-    const t = requirePermission(req, 'fines:write');
+    const t = requirePermission(req, 'fines.update');
     const input = parse(noticeInput, req.body);
     const n = await findNotice(t.orgId, req.params.id);
     if (n.paymentStatus === 'paid') throw conflict('A paid notice cannot be changed.');
@@ -337,7 +335,7 @@ export function fineRoutes(db: Db, env: Env): Router {
 
   // ---------------- Verify on the official portal ----------------
   r.post('/fines/notices/:id/verify', async (req, res) => {
-    const t = requirePermission(req, 'fines:verify');
+    const t = requirePermission(req, 'fines.verify');
     const body = parse(z.object({ amountVerified: z.boolean(), driverId: uuid.nullable().optional(), note: z.string().trim().max(1000).optional() }), req.body);
     const n = await findNotice(t.orgId, req.params.id);
     if (body.amountVerified && n.amountMinor == null) throw invalid('Record the amount shown on the official portal before confirming it.');
@@ -361,7 +359,7 @@ export function fineRoutes(db: Db, env: Env): Router {
   });
 
   r.post('/fines/notices/:id/cancel', async (req, res) => {
-    const t = requirePermission(req, 'fines:verify');
+    const t = requirePermission(req, 'fines.verify');
     const { reason } = parse(z.object({ reason: z.string().trim().min(10, 'Explain why the notice no longer applies (at least 10 characters).').max(1000) }), req.body);
     const n = await findNotice(t.orgId, req.params.id);
     if (n.paymentStatus === 'paid') throw conflict('A paid notice cannot be cancelled.');
@@ -376,7 +374,7 @@ export function fineRoutes(db: Db, env: Env): Router {
 
   // ---------------- Official-portal payment handoff ----------------
   r.post('/fines/notices/:id/payments', async (req, res) => {
-    const t = requirePermission(req, 'fines:pay');
+    const t = requirePermission(req, 'fines.payment.initiate');
     const key = req.get('Idempotency-Key');
     if (!key || !/^[A-Za-z0-9_-]{16,128}$/.test(key)) throw invalid('Send an Idempotency-Key header (16 to 128 letters, digits, - or _).');
     const replay = await db.finePaymentAttempt.findUnique({ where: { organisationId_idempotencyKey: { organisationId: t.orgId, idempotencyKey: key } } });
@@ -402,7 +400,7 @@ export function fineRoutes(db: Db, env: Env): Router {
   });
 
   r.post('/fines/attempts/:id/status', async (req, res) => {
-    const t = requirePermission(req, 'fines:pay');
+    const t = requirePermission(req, 'fines.payment.initiate');
     const body = parse(z.object({ status: z.enum(['awaiting_receipt', 'failed', 'cancelled']), note: z.string().trim().max(1000).optional() }), req.body);
     const a = await db.finePaymentAttempt.findFirst({ where: { id: req.params.id, organisationId: t.orgId } });
     if (!a) throw notFound('Payment attempt');
@@ -423,7 +421,7 @@ export function fineRoutes(db: Db, env: Env): Router {
 
   // ---------------- Official receipts (maker-checker) ----------------
   r.post('/fines/notices/:id/receipts', async (req, res) => {
-    const t = requirePermission(req, 'fines:pay');
+    const t = requirePermission(req, 'fines.payment.initiate');
     const body = parse(z.object({ receiptNumber: z.string().trim().min(3).max(64), amount: z.object({ amount: z.number().positive().max(1e7), currency }), paidAt: isoDate, documentId: uuid.optional(), attemptId: uuid.optional() }), req.body);
     const n = await findNotice(t.orgId, req.params.id);
     if (n.paymentStatus === 'paid' || n.paymentStatus === 'cancelled') throw conflict(`This notice is ${n.paymentStatus}.`);
@@ -441,7 +439,7 @@ export function fineRoutes(db: Db, env: Env): Router {
   });
 
   r.post('/fines/receipts/:id/verification', async (req, res) => {
-    const t = requirePermission(req, 'fines:verify');
+    const t = requirePermission(req, 'fines.payment.verify');
     const body = parse(z.object({ decision: z.enum(['verified', 'rejected']), reason: z.string().trim().max(1000).optional() }), req.body);
     const p = await db.finePaymentRecord.findFirst({ where: { id: req.params.id, organisationId: t.orgId } });
     if (!p) throw notFound('Receipt');
@@ -472,7 +470,7 @@ export function fineRoutes(db: Db, env: Env): Router {
 
   // ---------------- Disputes ----------------
   r.post('/fines/notices/:id/disputes', async (req, res) => {
-    const t = requirePermission(req, 'fines:write');
+    const t = requirePermission(req, 'fines.dispute.manage');
     const body = parse(z.object({ reason: z.string().trim().min(10, 'Explain the grounds for the dispute (at least 10 characters).').max(2000), officialReference: z.string().trim().max(80).optional() }), req.body);
     const n = await findNotice(t.orgId, req.params.id);
     if (!DISPUTE_FLOW[n.disputeStatus as FineDisputeStatus].includes('open')) throw conflict('This notice already has an active or closed dispute.');
@@ -488,7 +486,7 @@ export function fineRoutes(db: Db, env: Env): Router {
   });
 
   r.post('/fines/disputes/:id/status', async (req, res) => {
-    const t = requirePermission(req, 'fines:write');
+    const t = requirePermission(req, 'fines.dispute.manage');
     const body = parse(z.object({ status: z.enum(['under_review', 'upheld', 'rejected', 'withdrawn']), note: z.string().trim().min(3, 'Add a note.').max(2000), officialReference: z.string().trim().max(80).optional() }), req.body);
     const d = await db.fineDispute.findFirst({ where: { id: req.params.id, organisationId: t.orgId } });
     if (!d) throw notFound('Dispute');
@@ -544,7 +542,7 @@ export function fineRoutes(db: Db, env: Env): Router {
   // The organisation can record its request and evidence, and store issued credentials. Only CHENGETA staff move a
   // connection beyond Under review, and Live is refused while the provider has no documented API.
   r.put('/fines/providers/:code/connection', async (req, res) => {
-    const t = requirePermission(req, 'integrations:manage');
+    const t = requirePermission(req, 'integrations.manage');
     const body = parse(z.object({ requestReview: z.boolean().default(false), evidence: z.string().trim().max(4000).optional(), credential: z.string().min(8).max(4000).optional() }), req.body);
     const provider = await db.fineProvider.findUnique({ where: { code: req.params.code } });
     if (!provider) throw notFound('Provider');
@@ -565,7 +563,7 @@ export function fineRoutes(db: Db, env: Env): Router {
   });
 
   r.post('/fines/providers/:code/health', async (req, res) => {
-    const t = requirePermission(req, 'integrations:manage');
+    const t = requirePermission(req, 'integrations.manage');
     const adapter = FINE_ADAPTERS[req.params.code];
     if (!adapter) throw notFound('Provider');
     const h = await adapter.health();

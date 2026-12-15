@@ -204,8 +204,8 @@ export default function FleetCheckPage() {
   const org = useOrgId();
   const qc = useQueryClient();
   const { notify } = useToast();
-  const canRun = usePermission('compliance:check');
-  const canExport = usePermission('reports:export');
+  const canRun = usePermission('compliance.check');
+  const canExport = usePermission('compliance.export');
   const [tab, setTab] = useState<'result' | 'history'>('result');
   const [selected, setSelected] = useState<string | null>(null);
   const history = useQuery({ queryKey: ['fleet-checks', org], queryFn: () => fleetCheckService.list(org), enabled: !!org });

@@ -14,7 +14,6 @@ import { PageSkeleton } from '@/components/feedback/PageSkeleton';
 import { FormField } from '@/components/forms/FormField';
 import { Input } from '@/components/forms/Input';
 import { useToast } from '@/components/feedback/ToastProvider';
-import { useAuth } from '@/app/contexts/AuthContext';
 import { useOrganisation } from '@/app/contexts/OrganisationContext';
 import { useActivateSubscription, useBilling, useCancelScheduledChange, useChangePlan, useReportPayment, useSetCancelAtPeriodEnd } from '@/hooks/useCommercialQueries';
 import { usePayInvoice } from '@/hooks/usePaymentsQueries';
@@ -733,8 +732,8 @@ function HistoryTab({ data }: { data: BillingOverview }) {
 
 export default function BillingPage() {
   const billing = useBilling();
-  const canManage = usePermission('billing:manage');
-  const { user } = useAuth();
+  const canManage = usePermission('subscription.manage');
+  const canPayInvoices = usePermission('subscription.invoices.pay');
   const cancelChange = useCancelScheduledChange();
   const { notify } = useToast();
   const [tab, setTab] = useTabParam(TABS, 'overview');
@@ -770,12 +769,12 @@ export default function BillingPage() {
         ]}
       />
       <div id={`${tab}-panel`} role="tabpanel">
-        {tab === 'overview' && <OverviewTab data={data} canManage={canManage} isAdmin={user?.role === 'organisation_admin'} />}
+        {tab === 'overview' && <OverviewTab data={data} canManage={canManage} isAdmin={canManage} />}
         {tab === 'plans' && <PlansTab data={data} canManage={canManage} />}
-        {tab === 'invoices' && <InvoicesTab data={data} canManage={canManage} />}
+        {tab === 'invoices' && <InvoicesTab data={data} canManage={canPayInvoices} />}
         {tab === 'history' && <HistoryTab data={data} />}
       </div>
-      {!canManage && <p className="text-xs text-ink-muted">Only an organisation administrator or finance officer can change the subscription or report payments.</p>}
+      {!canManage && <p className="text-xs text-ink-muted">Only an organisation administrator can change the subscription. {canPayInvoices ? 'You can report payments of CHENGETA invoices.' : 'Finance officers report payments of CHENGETA invoices.'}</p>}
     </div>
   );
 }

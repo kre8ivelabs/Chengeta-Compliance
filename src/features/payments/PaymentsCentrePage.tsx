@@ -115,7 +115,7 @@ export default function PaymentsCentrePage() {
   const [tab, setTab] = useTabParam(TABS, 'overview');
   const [draft, setDraft] = useState<QuoteDraft | null>(null);
   const billing = useBilling();
-  const canBilling = usePermission('billing:manage');
+  const canBilling = usePermission('subscription.invoices.pay');
   const clearDraft = useCallback(() => setDraft(null), []);
   const quote = (vehicleIds: string[], categories: FeeCategory[]) => {
     setDraft({ vehicleIds, categories });

@@ -37,7 +37,9 @@ import type {
 import type { OrganisationRole } from '@/types/auth';
 import type { Organisation } from '@/types/organisation';
 import { ApiError } from '@/services/api/errors';
-import { DEFAULT_PLANS, MODULE_LABEL, addPeriod, capacityMessage, defaultCommercialSettings, effectiveTerms, isWritable, planIncludes, subscriptionCharge } from '@/domain/entitlements';
+import { assertModuleAccess } from './access.mock';
+import { expandLegacyModules } from '@/domain/modules';
+import { DEFAULT_PLANS, addPeriod, capacityMessage, defaultCommercialSettings, effectiveTerms, isWritable, subscriptionCharge } from '@/domain/entitlements';
 import { defaultApprovalPolicy } from '@/domain/payments/approval';
 import { defaultProviders } from '@/domain/payments/providers';
 import { validateEntry, type NewLedgerEntry } from '@/domain/payments/ledger';
@@ -230,7 +232,7 @@ export function platform(): PlatformState {
     try {
       const raw = window.localStorage.getItem(KEY);
       const parsed = raw ? (JSON.parse(raw) as { version?: number }) : null;
-      if (parsed?.version === 2) state_ = parsed as PlatformState;
+      if (parsed?.version === 2) state_ = upgradeModules(parsed as PlatformState);
       else if (parsed?.version === 1) state_ = migrate(parsed as Record<string, unknown>, now);
       else state_ = seed(now);
     } catch {
@@ -239,6 +241,14 @@ export function platform(): PlatformState {
     applyLifecycle(now);
   }
   return state_;
+}
+
+/** Plans saved before the module catalogue used package keys: expand them once, as the database migration does. */
+function upgradeModules(s: PlatformState): PlatformState {
+  for (const plan of s.plans) {
+    if (plan.modules.some((m) => (m as string) === 'compliance_register' || (m as string) === 'compliance_operations')) plan.modules = expandLegacyModules([...plan.modules, 'payments', 'quotations']);
+  }
+  return s;
 }
 
 export function savePlatform(): void {
@@ -470,10 +480,10 @@ export function assertCapacity(orgId: string, adding: Partial<Usage>): void {
   if (msg) throw new ApiError(402, { code: 'plan_limit', message: msg });
 }
 
-export function assertModule(orgId: string, module: ModuleKey): void {
+/** Module entitlement and subscription state, by the same rules as the API (src/domain/access.ts). */
+export function assertModule(orgId: string, module: ModuleKey, operation: 'read' | 'write' | 'export' = 'read'): void {
   if (!platform().subscriptions[orgId]) return;
-  const plan = planOf(orgId);
-  if (!planIncludes(plan, module)) throw new ApiError(403, { code: 'not_in_plan', message: `${MODULE_LABEL[module]} is not included in the ${plan.name} plan. An administrator can upgrade under Subscription & Billing.` });
+  assertModuleAccess(orgId, module, operation);
 }
 
 export function hasActiveGrant(orgId: string, email: string, now = new Date()): SupportGrant | undefined {

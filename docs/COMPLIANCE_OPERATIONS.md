@@ -2,14 +2,14 @@
 
 These modules record and track company compliance. They do not issue licences, permits, certificates or insurance cover, and they do not approve inspections. Each page shows a notice saying this.
 
-All modules use the one per-organisation dataset (`services/mock/db.ts`) and the shared compliance engine (`src/domain/compliance`). A record's status always comes from the engine. Uploading a document never makes a requirement compliant: the record stays **Pending verification** until a user with `compliance:verify` verifies it.
+All modules use the one per-organisation dataset (`services/mock/db.ts`) and the shared compliance engine (`src/domain/compliance`). A record's status always comes from the engine. Uploading a document never makes a requirement compliant: the record stays **Pending verification** until a user with `compliance.verify` verifies it.
 
 ## Modules
 
 | Route | Module | What it does |
 | --- | --- | --- |
 | `/zinara` | ZINARA | Register of vehicle licences, road user charges and toll cards. A payments ledger shows totals per currency. |
-| `/permits` | Permits | Permit register filtered by category. Categories can be configured (`settings:manage`). |
+| `/permits` | Permits | Permit register filtered by category. Categories can be configured (`organisation.settings.manage`). |
 | `/insurance` | Insurance | Policies, premiums by insurer per currency, claims with a status workflow, and insurer and broker directories. |
 | `/tolls` | ICEcash and tolls | Toll accounts and cards, manual and CSV-imported transactions, categories, expenditure per currency, and reconciliation (match, dispute, exclude). |
 | `/inspections` | VID inspections | Bookings, outcomes, failures with corrective actions, re-inspections, history and certificate references. |
@@ -40,15 +40,15 @@ All modules use the one per-organisation dataset (`services/mock/db.ts`) and the
   - In-app notifications are delivered.
   - Email, SMS and WhatsApp are logged as **Not sent – provider not configured** unless a provider is connected.
   - A disabled channel is logged as disabled.
-- **Rules.** Per-kind rules (enabled, channels, assignee role, escalation days) can be edited by users with `settings:manage`.
+- **Rules.** Per-kind rules (enabled, channels, assignee role, escalation days) can be edited by users with `organisation.settings.manage`.
 
 ## Permissions
 
 Every mutation calls `requirePermission` and writes an audit entry.
 
 - Auditors are read-only.
-- Verification requires `compliance:verify`.
-- Export requires `reports:export`.
+- Verification requires `compliance.verify`.
+- Export requires `reports.export`.
 
 These frontend checks only shape the user interface. The backend (WS5) enforces the same matrix on the server.
 

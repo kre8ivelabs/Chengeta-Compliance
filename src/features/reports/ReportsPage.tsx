@@ -13,10 +13,8 @@ import { Input } from '@/components/forms/Input';
 import { Select } from '@/components/forms/Select';
 import { ScopeFilters, type Scope } from '@/components/filters/ScopeFilters';
 import { useToast } from '@/components/feedback/ToastProvider';
-import { useAuth } from '@/app/contexts/AuthContext';
 import { useIntelligence, useRecordReportExport, useReport } from '@/hooks/useAnalyticsQueries';
-import { usePermission } from '@/hooks/usePermission';
-import { ROLE_PERMISSIONS } from '@/constants/permissions';
+import { usePermission, usePermissions } from '@/hooks/usePermission';
 import { REPORTS, type ReportId, type ReportResult } from '@/types/reports';
 import { errorMessage } from '@/services/api/errors';
 import { addDays, toIsoDate } from '@/utils/dates';
@@ -82,11 +80,11 @@ function Preview({ r }: { r: ReportResult }) {
 
 export default function ReportsPage() {
   const [params, setParams] = useSearchParams();
-  const { user } = useAuth();
-  const canExport = usePermission('reports:export');
+  const canExport = usePermission('reports.export');
+  const permissions = usePermissions();
   const { notify } = useToast();
   const recordExport = useRecordReportExport();
-  const available = REPORTS.filter((r) => !r.permission || (user && ROLE_PERMISSIONS[user.role].includes(r.permission)));
+  const available = REPORTS.filter((r) => !r.permission || permissions.includes(r.permission));
   const requested = params.get('report') as ReportId | null;
   const def = available.find((r) => r.id === requested) ?? available[0]!;
   const [scope, setScope] = useState<Scope>({});

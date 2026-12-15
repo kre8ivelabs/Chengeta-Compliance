@@ -161,7 +161,7 @@ export const mockIntegrationService = {
   },
   async configure(orgId: string, id: string, input: IntegrationConfigInput): Promise<Integration> {
     assertModule(orgId, 'integrations');
-    requirePermission('integrations:manage');
+    requirePermission('integrations.manage');
     const i = find(orgId, id);
     for (const [k, v] of Object.entries(input.config)) {
       if (v.length > 300) throw new ApiError(422, { code: 'validation_error', message: `${k} is too long.` });
@@ -179,7 +179,7 @@ export const mockIntegrationService = {
   },
   async sync(orgId: string, id: string): Promise<Integration> {
     assertModule(orgId, 'integrations');
-    requirePermission('integrations:manage');
+    requirePermission('integrations.manage');
     const i = find(orgId, id);
     const at = new Date().toISOString();
     const actor = currentActor().name;
@@ -199,7 +199,7 @@ export const mockIntegrationService = {
   },
   async setEnabled(orgId: string, id: string, enabled: boolean): Promise<Integration> {
     assertModule(orgId, 'integrations');
-    requirePermission('integrations:manage');
+    requirePermission('integrations.manage');
     const i = find(orgId, id);
     const at = new Date().toISOString();
     if (!enabled) i.status = 'disabled';

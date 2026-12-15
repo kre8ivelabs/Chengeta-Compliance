@@ -307,7 +307,7 @@ export const mockFinanceService = {
   },
   async recordExchangeRate(orgId: string, input: ExchangeRateInput): Promise<RecordedExchangeRate> {
     assertModule(orgId, 'finance');
-    requirePermission('finance:write');
+    requirePermission('finance.manage');
     if (input.from === input.to) throw new ApiError(422, { code: 'validation_error', message: 'Choose two different currencies.' });
     if (!(input.rate > 0) || input.rate > 1_000_000) throw new ApiError(422, { code: 'validation_error', message: 'Enter a positive rate.' });
     if (!input.source.trim()) throw new ApiError(422, { code: 'validation_error', message: 'Record where the rate comes from.' });
@@ -358,7 +358,7 @@ export const mockWorkflowService = {
     return mockDelay(getDataset(orgId).workflowTemplates.map((t) => ({ ...t, steps: t.steps.map((s) => ({ ...s })) })), 150);
   },
   async updateTemplate(orgId: string, id: string, patch: { enabled?: boolean; targetDays?: number }): Promise<WorkflowTemplate> {
-    requirePermission('settings:manage');
+    requirePermission('organisation.settings.manage');
     const ds = getDataset(orgId);
     const t = templateOf(ds, id);
     if (patch.targetDays != null && (!Number.isInteger(patch.targetDays) || patch.targetDays < 1 || patch.targetDays > 180)) {
@@ -378,7 +378,7 @@ export const mockWorkflowService = {
   },
   async start(orgId: string, input: { templateId: string; alertId: string }): Promise<WorkflowView> {
     assertModule(orgId, 'workflows');
-    requirePermission('alerts:manage');
+    requirePermission('alerts.manage');
     const ds = syncAlerts(orgId);
     const alert = ds.alerts.find((a) => a.id === input.alertId);
     if (!alert) throw new ApiError(404, { code: 'not_found', message: 'Alert was not found.' });
@@ -424,7 +424,7 @@ export const mockWorkflowService = {
     return mockDelay(toWorkflowView(ds, w), 250);
   },
   async cancel(orgId: string, id: string, reason: string): Promise<WorkflowView> {
-    requirePermission('alerts:manage');
+    requirePermission('alerts.manage');
     const ds = getDataset(orgId);
     const w = findWorkflow(ds, id);
     try {

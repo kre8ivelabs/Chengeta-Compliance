@@ -59,7 +59,8 @@ export default function VehicleRegisterPage() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const { data, isLoading, error, refetch } = useVehicles();
-  const canWrite = usePermission('vehicles:write');
+  const canWrite = usePermission('vehicles.update');
+  const canCreate = usePermission('vehicles.create');
   const [importing, setImporting] = useState(false);
 
   const [search, setSearch] = useState(params.get('q') ?? '');
@@ -216,12 +217,12 @@ export default function VehicleRegisterPage() {
             <Button variant="secondary" leadingIcon={<Download className="h-4 w-4" />} onClick={() => exportVehicles(filtered, 'all')} disabled={!filtered.length}>
               Export CSV
             </Button>
-            {canWrite && (
+            {canCreate && (
               <Button variant="secondary" onClick={() => setImporting(true)}>
                 Import CSV
               </Button>
             )}
-            {canWrite && (
+            {canCreate && (
               <Button leadingIcon={<Plus className="h-4 w-4" />} onClick={openAdd}>
                 Add vehicle
               </Button>
@@ -293,7 +294,7 @@ export default function VehicleRegisterPage() {
                 <Button size="sm" variant="secondary" onClick={clearFilters}>
                   Clear filters
                 </Button>
-              ) : canWrite ? (
+              ) : canCreate ? (
                 <Button size="sm" onClick={openAdd}>
                   Add vehicle
                 </Button>

@@ -101,7 +101,7 @@ export function paymentRoutes(db: Db, env: Env, adapters: Map<string, ProviderAd
   });
 
   r.post('/payments/obligations', async (req, res) => {
-    const t = requirePermission(req, 'payments:manage');
+    const t = requirePermission(req, 'payments.initiate');
     const body = parse(
       z.object({
         vehicleId: z.string().uuid().nullable().default(null),
@@ -140,7 +140,7 @@ export function paymentRoutes(db: Db, env: Env, adapters: Map<string, ProviderAd
   });
 
   r.post('/payments/obligations/:id/verification', async (req, res) => {
-    const t = requirePermission(req, 'payments:approve');
+    const t = requirePermission(req, 'payments.verify');
     const body = parse(z.object({ decision: z.enum(['verified', 'disputed']), note: note(3, 'Say what you checked the amount against.') }), req.body);
     const o = await serial(db, async (tx) => {
       const row = await tx.obligation.findFirst({ where: { id: String(req.params.id), organisationId: t.orgId } });
@@ -156,7 +156,7 @@ export function paymentRoutes(db: Db, env: Env, adapters: Map<string, ProviderAd
   });
 
   r.post('/payments/obligations/:id/cancel', async (req, res) => {
-    const t = requirePermission(req, 'payments:manage');
+    const t = requirePermission(req, 'payments.initiate');
     const body = parse(z.object({ reason: note(5, 'Give a reason.') }), req.body);
     const o = await serial(db, async (tx) => {
       const row = await tx.obligation.findFirst({ where: { id: String(req.params.id), organisationId: t.orgId } });
@@ -188,7 +188,7 @@ export function paymentRoutes(db: Db, env: Env, adapters: Map<string, ProviderAd
    * obligation already in an open request is not requested twice.
    */
   r.post('/payments/requests', async (req, res) => {
-    const t = requirePermission(req, 'payments:manage');
+    const t = requirePermission(req, 'payments.initiate');
     const body = parse(z.object({ obligationIds: z.array(z.string().uuid()).min(1).max(500), note: z.string().trim().max(300).default('') }), req.body);
     const out = await serial(db, async (tx) => {
       const rows = await tx.obligation.findMany({ where: { id: { in: body.obligationIds }, organisationId: t.orgId } });
@@ -252,7 +252,7 @@ export function paymentRoutes(db: Db, env: Env, adapters: Map<string, ProviderAd
   });
 
   r.post('/payments/requests/:id/decision', async (req, res) => {
-    const t = requirePermission(req, 'payments:approve');
+    const t = requirePermission(req, 'payments.verify');
     const body = parse(z.object({ decision: z.enum(['approved', 'rejected']), note: z.string().trim().max(1000).default('') }), req.body);
     const out = await serial(db, async (tx) => {
       let row = await findRequest(tx, t.orgId, String(req.params.id));
@@ -283,7 +283,7 @@ export function paymentRoutes(db: Db, env: Env, adapters: Map<string, ProviderAd
   });
 
   r.post('/payments/requests/:id/cancel', async (req, res) => {
-    const t = requirePermission(req, 'payments:manage');
+    const t = requirePermission(req, 'payments.initiate');
     const body = parse(z.object({ reason: note(3, 'Give a reason.') }), req.body);
     const out = await serial(db, async (tx) => {
       const row = await findRequest(tx, t.orgId, String(req.params.id));
@@ -311,7 +311,7 @@ export function paymentRoutes(db: Db, env: Env, adapters: Map<string, ProviderAd
       return;
     }
     const pre = await findRequest(db, t.orgId, String(req.params.id));
-    requirePermission(req, pre.kind === 'chengeta_invoice' ? 'billing:manage' : 'payments:manage');
+    requirePermission(req, pre.kind === 'chengeta_invoice' ? 'subscription.manage' : 'payments.initiate');
     const adapter = adapters.get(body.providerId);
     if (!adapter) throw new HttpError(409, 'channel_unavailable', 'This provider is not available for this payment.');
     if (!adapter.implemented) throw new HttpError(503, 'provider_not_implemented', `This provider is not integrated yet. Payments through it need a signed merchant agreement, sandbox testing and certification before they can be offered.`);
@@ -377,7 +377,7 @@ export function paymentRoutes(db: Db, env: Env, adapters: Map<string, ProviderAd
 
   /** Records a payment the customer made directly to a beneficiary (e.g. through its own portal). A second person confirms it. */
   r.post('/payments/requests/:id/direct-payments', async (req, res) => {
-    const t = requirePermission(req, 'payments:manage');
+    const t = requirePermission(req, 'payments.initiate');
     const key = idempotencyKey(req);
     const body = parse(z.object({ amountMinor: minor, beneficiaryReceipt: z.string().trim().min(3, 'Enter the beneficiary’s receipt number.').max(120), paidOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }), req.body);
     const prior = await db.paymentTransaction.findUnique({ where: { organisationId_idempotencyKey: { organisationId: t.orgId, idempotencyKey: key } } });
@@ -404,7 +404,7 @@ export function paymentRoutes(db: Db, env: Env, adapters: Map<string, ProviderAd
   });
 
   r.post('/payments/requests/:id/refunds', async (req, res) => {
-    const t = requirePermission(req, 'payments:manage');
+    const t = requirePermission(req, 'payments.initiate');
     const body = parse(z.object({ amountMinor: minor, reason: note(5, 'Give a reason.') }), req.body);
     const refund = await serial(db, async (tx) => {
       const row = await findRequest(tx, t.orgId, String(req.params.id));
@@ -451,7 +451,7 @@ export function paymentRoutes(db: Db, env: Env, adapters: Map<string, ProviderAd
   });
 
   r.post('/payments/transactions/:id/confirmation', async (req, res) => {
-    const t = requirePermission(req, 'payments:approve');
+    const t = requirePermission(req, 'payments.verify');
     const body = parse(z.object({ decision: z.enum(['confirmed', 'rejected']), note: note(3, 'Say how you confirmed it.') }), req.body);
     const out = await serial(db, async (tx) => {
       const txn = await tx.paymentTransaction.findFirst({ where: { id: String(req.params.id), organisationId: t.orgId, providerId: 'direct' } });
@@ -474,7 +474,7 @@ export function paymentRoutes(db: Db, env: Env, adapters: Map<string, ProviderAd
   });
 
   r.post('/payments/refunds/:id/decision', async (req, res) => {
-    const t = requirePermission(req, 'payments:approve');
+    const t = requirePermission(req, 'payments.verify');
     const body = parse(z.object({ decision: z.enum(['approved', 'rejected']), note: z.string().trim().max(1000).default('') }), req.body);
     const out = await serial(db, async (tx) => {
       const refund = await tx.paymentRefund.findFirst({ where: { id: String(req.params.id), organisationId: t.orgId } });
@@ -499,7 +499,7 @@ export function paymentRoutes(db: Db, env: Env, adapters: Map<string, ProviderAd
   });
 
   r.post('/payments/refunds/:id/complete', async (req, res) => {
-    const t = requirePermission(req, 'payments:approve');
+    const t = requirePermission(req, 'payments.verify');
     const body = parse(z.object({ note: note(3, 'Give the refund reference.') }), req.body);
     const out = await serial(db, async (tx) => {
       const refund = await tx.paymentRefund.findFirst({ where: { id: String(req.params.id), organisationId: t.orgId } });
@@ -520,8 +520,8 @@ export function paymentRoutes(db: Db, env: Env, adapters: Map<string, ProviderAd
   });
 
   r.put('/payments/approval-policy', async (req, res) => {
-    const t = requirePermission(req, 'settings:manage');
-    if (t.role !== 'organisation_admin' || t.support) throw forbidden('Only an organisation administrator can change the payment approval policy.');
+    const t = requirePermission(req, 'payments.policy.manage');
+    if (t.support) throw forbidden('Support access is read-only.');
     const role = z.string().min(1).max(40);
     const body = parse(
       z.object({
@@ -571,7 +571,7 @@ export function paymentRoutes(db: Db, env: Env, adapters: Map<string, ProviderAd
    * PAYMENT_SIMULATOR_ENABLED, and refused in production by the configuration check.
    */
   r.post('/payments/simulator/transactions/:id/outcome', async (req, res) => {
-    const t = requirePermission(req, 'payments:manage');
+    const t = requirePermission(req, 'payments.initiate');
     if (!env.PAYMENT_SIMULATOR_ENABLED) throw new HttpError(404, 'not_found', 'This endpoint does not exist.');
     const body = parse(z.object({ outcome: z.enum(['succeeded', 'failed', 'processing', 'partial']), amountMinor: minor.optional() }), req.body);
     const txn = await db.paymentTransaction.findFirst({ where: { id: String(req.params.id), organisationId: t.orgId, providerId: DEMO_PROVIDER_ID } });

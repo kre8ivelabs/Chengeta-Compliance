@@ -4,7 +4,6 @@ import type { Db } from '../db.ts';
 import { requirePermission, tenantOf } from '../context.ts';
 import { writeAudit } from '../audit.ts';
 import { conflict, invalid, notFound } from '../errors.ts';
-import { assertModule } from '../commercial.ts';
 import { alertData, alertFromRow, syncAlerts, type ChannelProviders } from '../alerts.ts';
 import { loadSettings } from '../evaluation.ts';
 import { isoDate, parse, uuid } from '../validation.ts';
@@ -56,14 +55,6 @@ const rulesInput = z.object({
  */
 export function alertRoutes(db: Db, providers: () => ChannelProviders): Router {
   const r = Router();
-  r.use(['/alerts', '/notifications'], async (req, _res, next) => {
-    try {
-      await assertModule(db, req.tenant!.orgId, 'renewals');
-      next();
-    } catch (e) {
-      next(e);
-    }
-  });
 
   const views = async (orgId: string, alerts: Alert[]): Promise<AlertView[]> => {
     const [vehicles, drivers, members] = await Promise.all([
@@ -149,7 +140,7 @@ export function alertRoutes(db: Db, providers: () => ChannelProviders): Router {
   };
 
   r.post('/alerts/:id/acknowledge', async (req, res) => {
-    const t = requirePermission(req, 'alerts:manage');
+    const t = requirePermission(req, 'alerts.manage');
     const a = await findAlert(t.orgId, req.params.id);
     if (a.status !== 'open') throw conflict('Only open alerts can be acknowledged.');
     a.status = 'acknowledged';
@@ -158,7 +149,7 @@ export function alertRoutes(db: Db, providers: () => ChannelProviders): Router {
   });
 
   r.patch('/alerts/:id', async (req, res) => {
-    const t = requirePermission(req, 'alerts:manage');
+    const t = requirePermission(req, 'alerts.manage');
     const patch = parse(patchInput, req.body);
     const a = await findAlert(t.orgId, req.params.id);
     const audits: { action: string; summary: string }[] = [];
@@ -201,7 +192,7 @@ export function alertRoutes(db: Db, providers: () => ChannelProviders): Router {
   });
 
   r.post('/alerts/:id/comments', async (req, res) => {
-    const t = requirePermission(req, 'alerts:manage');
+    const t = requirePermission(req, 'alerts.manage');
     const { text } = parse(z.object({ text: z.string().trim().min(2, 'Comments must be between 2 and 1,000 characters.').max(1000, 'Comments must be between 2 and 1,000 characters.') }), req.body);
     const a = await findAlert(t.orgId, req.params.id);
     a.comments.push({ id: crypto.randomUUID(), at: new Date().toISOString(), author: t.auth.name, text });
@@ -210,7 +201,7 @@ export function alertRoutes(db: Db, providers: () => ChannelProviders): Router {
   });
 
   r.put('/alerts/rules', async (req, res) => {
-    const t = requirePermission(req, 'settings:manage');
+    const t = requirePermission(req, 'organisation.settings.manage');
     const { rules } = parse(rulesInput, req.body);
     const settings = await loadSettings(db, t.orgId);
     const changes = rules.flatMap((rule) => {

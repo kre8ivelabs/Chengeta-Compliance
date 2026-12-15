@@ -23,7 +23,7 @@ interface RecordsTableProps {
 }
 
 export function RecordsTable({ records, loading, caption, onUpdate, history, extraColumns }: RecordsTableProps) {
-  const canUpdate = usePermission('compliance:update');
+  const canUpdate = usePermission('compliance.update');
   const columns = useMemo<ColumnDef<ComplianceRecordView>[]>(() => {
     const cols: ColumnDef<ComplianceRecordView>[] = [
       {

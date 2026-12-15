@@ -37,7 +37,8 @@ export default function DriversPage() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const { data, isLoading, error, refetch } = useDrivers();
-  const canWrite = usePermission('drivers:write');
+  const canWrite = usePermission('drivers.update');
+  const canCreate = usePermission('drivers.create');
   const [importing, setImporting] = useState(false);
   const [search, setSearch] = useState(params.get('q') ?? '');
   const [status, setStatus] = useState<DriverStatus | ''>('');
@@ -243,12 +244,12 @@ export default function DriversPage() {
             >
               Export CSV
             </Button>
-            {canWrite && (
+            {canCreate && (
               <Button variant="secondary" onClick={() => setImporting(true)}>
                 Import CSV
               </Button>
             )}
-            {canWrite && (
+            {canCreate && (
               <Button leadingIcon={<Plus className="h-4 w-4" />} onClick={openAdd}>
                 Add driver
               </Button>
@@ -287,7 +288,7 @@ export default function DriversPage() {
                 <Button size="sm" variant="secondary" onClick={clear}>
                   Clear filters
                 </Button>
-              ) : canWrite ? (
+              ) : canCreate ? (
                 <Button size="sm" onClick={openAdd}>
                   Add driver
                 </Button>

@@ -1,6 +1,6 @@
 # Integrations workspace
 
-Route: `/admin/integrations`. Configuring, synchronising, enabling and disabling need the `integrations:manage` permission. Other roles can view the page and its activity history but cannot change anything.
+Route: `/admin/integrations`. Configuring, synchronising, enabling and disabling need the `integrations.manage` permission. Other roles can view the page and its activity history but cannot change anything.
 
 ## Statuses
 

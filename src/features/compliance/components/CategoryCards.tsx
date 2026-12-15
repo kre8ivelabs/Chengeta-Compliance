@@ -27,8 +27,8 @@ interface CategoryCardsProps {
  * assigned it. Required requirements with nothing on file show as Missing.
  */
 export function CategoryCards({ requirements, current, vehicleId = null, driverId = null, onUpdate, onReview }: CategoryCardsProps) {
-  const canUpdate = usePermission('compliance:update');
-  const canVerify = usePermission('compliance:verify');
+  const canUpdate = usePermission('compliance.update');
+  const canVerify = usePermission('compliance.verify');
   return (
     <ul className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-3">
       {requirements.map((req) => {

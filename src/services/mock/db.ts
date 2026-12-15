@@ -9,7 +9,8 @@ import { readMockSession } from './auth.mock';
 import { ApiError } from '@/services/api/errors';
 import { getActiveOrganisation } from '@/services/api/client';
 import { assertWritable } from './platformStore';
-import { roleHas, type Permission } from '@/domain/permissions';
+import type { Permission } from '@/domain/permissions';
+import { currentPermissions } from './access.mock';
 import type { OrganisationRole } from '@/types/auth';
 
 /**
@@ -225,7 +226,7 @@ export function currentRole(): OrganisationRole | null {
 
 /** Throws 403 like the API would. The UI hides these actions; this is the backstop. */
 export function requirePermission(permission: Permission): void {
-  if (!roleHas(currentRole(), permission)) {
+  if (!currentPermissions().includes(permission)) {
     throw new ApiError(403, { code: 'forbidden', message: 'Your role does not allow this action.' });
   }
   // An ended trial, a cancelled subscription or a suspended account makes records read-only.
@@ -234,7 +235,7 @@ export function requirePermission(permission: Permission): void {
   if (org && !STILL_ALLOWED_WHEN_READ_ONLY.includes(permission)) assertWritable(org);
 }
 
-const STILL_ALLOWED_WHEN_READ_ONLY: Permission[] = ['audit:read', 'reports:export', 'billing:manage', 'support:write', 'users:manage'];
+const STILL_ALLOWED_WHEN_READ_ONLY: Permission[] = ['audit.read', 'reports.export', 'subscription.manage', 'subscription.invoices.pay', 'support.write', 'users.invite', 'users.update', 'users.deactivate', 'roles.create', 'roles.update', 'roles.delete', 'roles.manage', 'support_access.manage'];
 
 // ---------- verification (records and their documents move together) ----------
 
@@ -249,7 +250,7 @@ export function applyVerification(
   decision: 'verified' | 'rejected',
   reason?: string,
 ): void {
-  requirePermission('compliance:verify');
+  requirePermission('compliance.verify');
   const ds = getDataset(orgId);
   const actor = currentActor().name;
   const at = new Date().toISOString();

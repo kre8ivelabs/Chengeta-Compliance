@@ -29,7 +29,12 @@ import { paymentRoutes } from './routes/payments.ts';
 import { platformPaymentRoutes } from './routes/platformPayments.ts';
 import { providerAdapters } from './payments/providers.ts';
 import { webhookRoutes } from './payments/webhooks.ts';
-import { assertModule, assertWritable } from './commercial.ts';
+import { assertWritable } from './commercial.ts';
+import { routePolicy } from './access/middleware.ts';
+import { recordDenial } from './access/audit.ts';
+import { accessRoutes } from './routes/access.ts';
+import { roleRoutes } from './routes/roles.ts';
+import { platformEntitlementRoutes } from './routes/platformEntitlements.ts';
 
 export interface AppDeps {
   db: Db;
@@ -69,21 +74,16 @@ export function createApp({ db, env, storage = localStorage(env.STORAGE_DIR), lo
   api.use(verificationRoutes(db, env));
   api.use(documentDownloadRoute(db, env, storage));
   api.use('/platform', platformPaymentRoutes(db, adapters));
+  api.use('/platform', platformEntitlementRoutes(db));
   api.use('/platform', platformAdminRoutes(db, env));
 
   // Everything below is tenant data: membership (or a customer-granted support grant) is checked on every request.
   api.use(requireTenant(db));
-  // Plan entitlements: a module outside the organisation's plan (or removed by CHENGETA) answers 403 not_in_plan.
-  for (const [prefix, module] of [['/vehicles', 'compliance_register'], ['/drivers', 'compliance_register'], ['/compliance', 'compliance_register'], ['/documents', 'documents']] as const) {
-    api.use(prefix, async (req, _res, next) => {
-      try {
-        await assertModule(db, req.tenant!.orgId, module);
-        next();
-      } catch (e) {
-        next(e);
-      }
-    });
-  }
+  // The central authorisation policy (server/src/access/middleware.ts): every route below has its
+  // module's entitlement, subscription state and read permission enforced from its path.
+  api.use(routePolicy(db));
+  api.use(accessRoutes(db));
+  api.use(roleRoutes(db));
   api.use(fleetRoutes(db));
   api.use(complianceRoutes(db));
   api.use(documentRoutes(db, env, storage));
@@ -113,8 +113,10 @@ export function createApp({ db, env, storage = localStorage(env.STORAGE_DIR), lo
   app.use((_req, res) => res.status(404).json({ code: 'not_found', message: 'Not found.' }));
 
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+  app.use(async (err: unknown, req: Request, res: Response, _next: NextFunction) => {
     const e = toHttpError(err);
+    // Every refused request by a signed-in caller is recorded (append-only) before the answer goes out.
+    if (e.status === 402 || e.status === 403) await recordDenial(db, req, e.status, e.code, log);
     if (e.status >= 500) log('request_failed', { requestId: req.requestId, method: req.method, path: req.path, error: err instanceof Error ? err.stack : String(err) });
     res.status(e.status).json({ code: e.code, message: e.message, ...(e.details ? { details: e.details } : {}), ...(e.status >= 500 ? { requestId: req.requestId } : {}) });
   });

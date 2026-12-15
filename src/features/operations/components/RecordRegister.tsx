@@ -44,9 +44,9 @@ interface RecordRegisterProps {
 
 /** Organisation-wide register of current compliance records of some categories, with renew and verify actions. */
 export function RecordRegister({ rows, loading, error, onRetry, caption, noun, exportName, extraColumns = [], exportExtra = [], extraFilter, headerSlot }: RecordRegisterProps) {
-  const canUpdate = usePermission('compliance:update');
-  const canVerify = usePermission('compliance:verify');
-  const canExport = usePermission('reports:export');
+  const canUpdate = usePermission('compliance.update');
+  const canVerify = usePermission('compliance.verify');
+  const canExport = usePermission('reports.export');
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<ComplianceStatus | ''>('');
   const [target, setTarget] = useState<{ t: RecordTarget; label: string } | null>(null);

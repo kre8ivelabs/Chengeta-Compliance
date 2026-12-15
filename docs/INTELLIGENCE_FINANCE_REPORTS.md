@@ -26,7 +26,7 @@ All figures are calculated from records held in CHENGETA by shared domain functi
   - insurance excess on approved claims.
 - **Not counted as spend.** Card top-ups move money onto a toll account, so counting them would count the same money twice. Disputed and excluded transactions are also left out.
 - **Summaries.** Each currency gets its own summary: total, outstanding, items without a receipt, and breakdowns by category, department and month.
-- **Exchange rates.** A user with `finance:write` can record a rate, with its source and date. The overview then shows an indicative equivalent next to each total, always with the rate and source beside it. Totals are never merged. Without a rate, no conversion is shown.
+- **Exchange rates.** A user with `finance.manage` can record a rate, with its source and date. The overview then shows an indicative equivalent next to each total, always with the rate and source beside it. Totals are never merged. Without a rate, no conversion is shown.
 - CHENGETA records payments. It does not process them or hold funds.
 
 ## Workflows (`/compliance/workflows`)
@@ -39,7 +39,7 @@ All figures are calculated from records held in CHENGETA by shared domain functi
   - must be completed by the assigned role, or by an organisation administrator;
   - some require a note.
 - **Cancelling** requires a reason.
-- **Templates are configurable.** Users with `settings:manage` can enable or disable a template and set its target days.
+- **Templates are configurable.** Users with `organisation.settings.manage` can enable or disable a template and set its target days.
 - Every start, step and cancellation is audited.
 
 ## Reporting centre (`/reports`)
@@ -55,9 +55,9 @@ There are 11 reports:
 - toll expenditure and reconciliation;
 - VID inspection history;
 - compliance expenditure;
-- audit trail (needs `audit:read`).
+- audit trail (needs `audit.read`).
 
-Each report has a preview with summary figures, and can be exported to CSV or PDF (`reports:export`).
+Each report has a preview with summary figures, and can be exported to CSV or PDF (`reports.export`).
 
 - Money columns carry their currency, and totals are per currency.
 - Every export is recorded in the audit trail.

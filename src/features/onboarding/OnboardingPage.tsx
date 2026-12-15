@@ -28,8 +28,8 @@ export default function OnboardingPage() {
   const view = useOnboarding();
   const billing = useBilling();
   const mark = useMarkOnboardingStep();
-  const canManage = usePermission('settings:manage');
-  const canInvite = usePermission('users:manage');
+  const canManage = usePermission('organisation.settings.manage');
+  const canInvite = usePermission('users.invite');
   const { notify } = useToast();
   const navigate = useNavigate();
   const [active, setActive] = useState<number | null>(null);

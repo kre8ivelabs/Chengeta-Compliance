@@ -46,8 +46,8 @@ export default function DriverProfilePage() {
   const evaluation = useDriverEvaluation(driverId);
   const documents = useDriverDocuments(driverId);
   const activity = useDriverActivity(driverId);
-  const canWrite = usePermission('drivers:write');
-  const canAssign = usePermission('drivers:assign');
+  const canWrite = usePermission('drivers.update');
+  const canAssign = usePermission('drivers.assign');
   const assign = useAssignVehicle();
   const { notify } = useToast();
   const [tab, setTab] = useTabParam(TABS, 'overview');

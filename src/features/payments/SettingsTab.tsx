@@ -9,7 +9,6 @@ import { Input } from '@/components/forms/Input';
 import { Select } from '@/components/forms/Select';
 import { Checkbox } from '@/components/forms/Checkbox';
 import { useToast } from '@/components/feedback/ToastProvider';
-import { useAuth } from '@/app/contexts/AuthContext';
 import { useApprovalPolicy, useDeleteFee, useFeeSchedule, usePaymentsReference, useSaveFee, useUpdateApprovalPolicy } from '@/hooks/usePaymentsQueries';
 import { usePermission } from '@/hooks/usePermission';
 import { errorMessage } from '@/services/api/errors';
@@ -80,10 +79,9 @@ function PolicyCard() {
 }
 
 function PolicyForm({ policy }: { policy: ApprovalPolicy }) {
-  const { user } = useAuth();
   const update = useUpdateApprovalPolicy();
   const { notify } = useToast();
-  const isAdmin = user?.role === 'organisation_admin';
+  const isAdmin = usePermission('payments.policy.manage');
   const [makerChecker, setMakerChecker] = useState(policy.makerChecker);
   const [thr, setThr] = useState<Record<Currency, string>>({ USD: (policy.thresholds.USD / 100).toFixed(2), ZWG: (policy.thresholds.ZWG / 100).toFixed(2) });
   const [second, setSecond] = useState<Record<Currency, string>>({ USD: policy.secondApprovalThresholds.USD == null ? '' : (policy.secondApprovalThresholds.USD / 100).toFixed(2), ZWG: policy.secondApprovalThresholds.ZWG == null ? '' : (policy.secondApprovalThresholds.ZWG / 100).toFixed(2) });
@@ -159,7 +157,7 @@ function FeeScheduleCard() {
   const ref = usePaymentsReference();
   const save = useSaveFee();
   const del = useDeleteFee();
-  const canManage = usePermission('payments:manage');
+  const canManage = usePermission('payments.initiate');
   const { notify } = useToast();
   const blank = { category: 'vehicle_licence', vehicleType: '', beneficiaryId: '', description: '', amount: '', currency: 'USD', sourceNote: '' };
   const [f, setF] = useState(blank);

@@ -166,7 +166,7 @@ function NotificationLog() {
 function Rules() {
   const settings = useSettings();
   const save = useUpdateAlertRules();
-  const canManage = usePermission('settings:manage');
+  const canManage = usePermission('organisation.settings.manage');
   const { notify } = useToast();
   const [rules, setRules] = useState<AutomationRule[]>([]);
   const [error, setError] = useState<string | null>(null);

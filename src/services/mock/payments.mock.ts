@@ -216,7 +216,7 @@ export const mockPaymentsService = {
     orgId: string,
     input: Pick<Obligation, 'vehicleId' | 'beneficiaryId' | 'category' | 'description' | 'reference' | 'amountMinor' | 'penaltiesMinor' | 'currency' | 'dueDate' | 'sourceDetail'> & { source: Exclude<AmountSource, 'chengeta_estimate' | 'provider_api'> },
   ): Promise<Obligation> {
-    requirePermission('payments:manage');
+    requirePermission('payments.initiate');
     member(orgId);
     const errors = validateObligation(input);
     if (Object.keys(errors).length) throw invalid('Check the highlighted fields.', Object.fromEntries(Object.entries(errors).map(([k, v]) => [k, [v]])));
@@ -262,7 +262,7 @@ export const mockPaymentsService = {
 
   /** Imports a beneficiary statement. Rows are unverified until someone checks them against the statement. */
   async importStatement(orgId: string, beneficiaryId: string, statementName: string, csv: string, dryRun: boolean): Promise<{ rows: { line: number; ok: boolean; message: string; label: string }[]; created: number }> {
-    requirePermission('payments:manage');
+    requirePermission('payments.initiate');
     member(orgId);
     const b = beneficiary(beneficiaryId);
     if (statementName.trim().length < 3) throw invalid('Name the statement (for example “ZINARA statement March 2026”).', { statementName: ['Name the statement.'] });
@@ -334,7 +334,7 @@ export const mockPaymentsService = {
 
   /** Marks an amount as checked against the beneficiary's own statement or notice. Needs a different person from the one who recorded it. */
   async verifyObligation(orgId: string, obligationId: string, decision: 'verified' | 'disputed', note: string): Promise<Obligation> {
-    requirePermission('payments:approve');
+    requirePermission('payments.verify');
     const s = member(orgId);
     const o = platform().obligations.find((x) => x.id === obligationId && x.organisationId === orgId);
     if (!o) throw notFound('Obligation');
@@ -348,7 +348,7 @@ export const mockPaymentsService = {
   },
 
   async cancelObligation(orgId: string, obligationId: string, reason: string): Promise<Obligation> {
-    requirePermission('payments:manage');
+    requirePermission('payments.initiate');
     member(orgId);
     const o = platform().obligations.find((x) => x.id === obligationId && x.organisationId === orgId);
     if (!o) throw notFound('Obligation');
@@ -372,7 +372,7 @@ export const mockPaymentsService = {
   },
 
   async saveFee(orgId: string, input: Omit<FeeScheduleEntry, 'id' | 'organisationId' | 'enteredBy' | 'enteredAt'> & { id?: string }): Promise<FeeScheduleEntry[]> {
-    requirePermission('payments:manage');
+    requirePermission('payments.initiate');
     member(orgId);
     const errors: Record<string, string[]> = {};
     if (!Number.isInteger(input.amountMinor) || input.amountMinor <= 0) errors.amount = ['Enter the fee amount.'];
@@ -391,7 +391,7 @@ export const mockPaymentsService = {
   },
 
   async deleteFee(orgId: string, feeId: string): Promise<FeeScheduleEntry[]> {
-    requirePermission('payments:manage');
+    requirePermission('payments.initiate');
     member(orgId);
     const p = platform();
     const f = p.feeSchedule.find((x) => x.id === feeId && x.organisationId === orgId);
@@ -420,7 +420,7 @@ export const mockPaymentsService = {
     orgId: string,
     input: { title: string; scope: QuotationScope; vehicleIds: string[] | 'all'; categories: FeeCategory[] | 'all'; includeEstimates: boolean; allowPartial: boolean; validDays: number; notes: string; revisionOf?: string; payAmounts?: Record<string, number> },
   ): Promise<Quotation> {
-    requirePermission('payments:manage');
+    requirePermission('payments.initiate');
     member(orgId);
     const p = platform();
     if (input.title.trim().length < 3) throw invalid('Give the quotation a title.', { title: ['Give the quotation a title.'] });
@@ -479,7 +479,7 @@ export const mockPaymentsService = {
   },
 
   async issueQuotation(orgId: string, id: string): Promise<Quotation> {
-    requirePermission('payments:manage');
+    requirePermission('payments.initiate');
     member(orgId);
     const q = platform().quotations.find((x) => x.id === id && x.organisationId === orgId);
     if (!q) throw notFound('Quotation');
@@ -492,7 +492,7 @@ export const mockPaymentsService = {
   },
 
   async decideQuotation(orgId: string, id: string, decision: 'approved' | 'rejected', reason: string): Promise<Quotation> {
-    requirePermission('payments:approve');
+    requirePermission('payments.verify');
     member(orgId);
     const q = platform().quotations.find((x) => x.id === id && x.organisationId === orgId);
     if (!q) throw notFound('Quotation');
@@ -516,7 +516,7 @@ export const mockPaymentsService = {
 
   /** Turns an approved quotation into payment requests, one per beneficiary and currency. */
   async convertQuotation(orgId: string, id: string): Promise<{ requests: PaymentRequest[]; excluded: { description: string; reason: string }[] }> {
-    requirePermission('payments:manage');
+    requirePermission('payments.initiate');
     const s = member(orgId);
     const p = platform();
     const q = p.quotations.find((x) => x.id === id && x.organisationId === orgId);
@@ -593,7 +593,7 @@ export const mockPaymentsService = {
 
   /** Creates a payment request for a CHENGETA invoice, kept separate from third-party obligations. */
   async payInvoice(orgId: string, invoiceId: string): Promise<PaymentRequest> {
-    requirePermission('billing:manage');
+    requirePermission('subscription.invoices.pay');
     const s = member(orgId);
     const p = platform();
     const inv = p.invoices.find((i) => i.id === invoiceId && i.organisationId === orgId);
@@ -640,7 +640,7 @@ export const mockPaymentsService = {
   },
 
   async decidePayment(orgId: string, requestId: string, decision: 'approved' | 'rejected', note: string): Promise<PaymentRequest> {
-    requirePermission('payments:approve');
+    requirePermission('payments.verify');
     const s = member(orgId);
     const p = platform();
     const r = p.paymentRequests.find((x) => x.id === requestId && x.organisationId === orgId);
@@ -668,7 +668,7 @@ export const mockPaymentsService = {
   },
 
   async cancelPayment(orgId: string, requestId: string, reason: string): Promise<PaymentRequest> {
-    requirePermission('payments:manage');
+    requirePermission('payments.initiate');
     member(orgId);
     const r = platform().paymentRequests.find((x) => x.id === requestId && x.organisationId === orgId);
     if (!r) throw notFound('Payment request');
@@ -690,7 +690,7 @@ export const mockPaymentsService = {
     const p = platform();
     const r = p.paymentRequests.find((x) => x.id === requestId && x.organisationId === orgId);
     if (!r) throw notFound('Payment request');
-    requirePermission(r.kind === 'chengeta_invoice' ? 'billing:manage' : 'payments:manage');
+    requirePermission(r.kind === 'chengeta_invoice' ? 'subscription.invoices.pay' : 'payments.initiate');
     if (!/^[A-Za-z0-9_-]{8,80}$/.test(input.idempotencyKey)) throw invalid('Missing idempotency key.');
     const key = `${orgId}:${input.idempotencyKey}`;
     const prior = p.idempotency[key];
@@ -768,7 +768,7 @@ export const mockPaymentsService = {
    * other than the recorder, confirms it against the beneficiary's receipt.
    */
   async recordDirectPayment(orgId: string, requestId: string, input: { amountMinor: number; beneficiaryReceipt: string; paidOn: string; idempotencyKey: string }): Promise<PaymentTransaction> {
-    requirePermission('payments:manage');
+    requirePermission('payments.initiate');
     member(orgId);
     const p = platform();
     const r = p.paymentRequests.find((x) => x.id === requestId && x.organisationId === orgId);
@@ -816,7 +816,7 @@ export const mockPaymentsService = {
   },
 
   async confirmDirectPayment(orgId: string, transactionId: string, decision: 'confirmed' | 'rejected', note: string): Promise<PaymentTransaction> {
-    requirePermission('payments:approve');
+    requirePermission('payments.verify');
     const s = member(orgId);
     const p = platform();
     const t = p.transactions.find((x) => x.id === transactionId && x.organisationId === orgId);
@@ -840,7 +840,7 @@ export const mockPaymentsService = {
   },
 
   async requestRefund(orgId: string, requestId: string, amountMinor: number, reason: string): Promise<RefundRecord> {
-    requirePermission('payments:manage');
+    requirePermission('payments.initiate');
     member(orgId);
     const p = platform();
     const r = p.paymentRequests.find((x) => x.id === requestId && x.organisationId === orgId);
@@ -860,7 +860,7 @@ export const mockPaymentsService = {
   },
 
   async decideRefund(orgId: string, refundId: string, decision: 'approved' | 'rejected', note: string): Promise<RefundRecord> {
-    requirePermission('payments:approve');
+    requirePermission('payments.verify');
     const s = member(orgId);
     const p = platform();
     const refund = p.refunds.find((x) => x.id === refundId && x.organisationId === orgId);
@@ -889,7 +889,7 @@ export const mockPaymentsService = {
 
   /** For beneficiary or manual refunds: records that the money came back. */
   async completeRefund(orgId: string, refundId: string, note: string): Promise<RefundRecord> {
-    requirePermission('payments:approve');
+    requirePermission('payments.verify');
     member(orgId);
     const refund = platform().refunds.find((x) => x.id === refundId && x.organisationId === orgId);
     if (!refund) throw notFound('Refund');
@@ -909,7 +909,7 @@ export const mockPaymentsService = {
   },
 
   async updateApprovalPolicy(orgId: string, input: Pick<ApprovalPolicy, 'makerChecker' | 'thresholds' | 'secondApprovalThresholds' | 'approverRoles' | 'refundApproverRoles'>): Promise<ApprovalPolicy> {
-    requirePermission('settings:manage');
+    requirePermission('organisation.settings.manage');
     member(orgId);
     if (currentRole() !== 'organisation_admin') throw forbidden('Only an organisation administrator can change the payment approval policy.');
     const errors = validatePolicy(input);
@@ -950,7 +950,7 @@ export const mockPaymentsService = {
 
   /** Marks confirmed payments as matched to the organisation's bank or beneficiary statement. */
   async reconcile(orgId: string, transactionIds: string[], statementReference: string): Promise<number> {
-    requirePermission('finance:write');
+    requirePermission('finance.manage');
     member(orgId);
     if (statementReference.trim().length < 3) throw invalid('Name the statement you matched against.', { statementReference: ['Name the statement.'] });
     const p = platform();

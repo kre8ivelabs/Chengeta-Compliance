@@ -25,13 +25,15 @@ import type { PlatformOrganisationRow, SupportTicket, TicketPriority, TicketStat
 import { formatDate, formatDateTime } from '@/utils/format';
 import { SimpleTable } from '@/features/payments/parts';
 import { PricingAdmin } from './PricingAdmin';
+import { OrganisationEntitlementsModal, PlatformEntitlements } from './PlatformEntitlements';
 import { PlatformInvoices, PlatformPayments } from './PlatformBilling';
 
-const TABS = ['organisations', 'pricing', 'invoices', 'payments', 'support', 'access', 'users', 'health', 'audit'] as const;
+const TABS = ['organisations', 'entitlements', 'pricing', 'invoices', 'payments', 'support', 'access', 'users', 'health', 'audit'] as const;
 type Tab = (typeof TABS)[number];
 /** Which platform permission shows each tab. Display only: the API enforces the same permissions. */
 const TAB_PERMISSION: Record<Tab, PlatformPermission> = {
   organisations: 'platform:organisations:read',
+  entitlements: 'platform:organisations:read',
   pricing: 'platform:pricing:manage',
   invoices: 'platform:billing:read',
   payments: 'platform:integrations:manage',
@@ -46,6 +48,7 @@ const HEALTH_TONE = { ok: 'success', degraded: 'warning', not_configured: 'neutr
 function Organisations() {
   const o = usePlatformOverview();
   const [acting, setActing] = useState<{ org: PlatformOrganisationRow; kind: 'status' | 'access' } | null>(null);
+  const [modulesFor, setModulesFor] = useState<PlatformOrganisationRow | null>(null);
   if (o.isError) return <ErrorState message={errorMessage(o.error)} onRetry={() => void o.refetch()} />;
   if (!o.data) return <PageSkeleton />;
   const d = o.data;
@@ -90,6 +93,9 @@ function Organisations() {
                 </td>
                 <td className="px-3 py-2.5 text-right">
                   <div className="flex justify-end gap-1">
+                    <Button size="sm" variant="ghost" onClick={() => setModulesFor(r)}>
+                      Modules
+                    </Button>
                     <Button size="sm" variant="ghost" onClick={() => setActing({ org: r, kind: 'access' })}>
                       Request access
                     </Button>
@@ -117,6 +123,7 @@ function Organisations() {
         </CardBody>
       </Card>
       {acting && <OrgAction {...acting} onClose={() => setActing(null)} />}
+      {modulesFor && <OrganisationEntitlementsModal orgId={modulesFor.id} orgName={modulesFor.name} onClose={() => setModulesFor(null)} />}
     </div>
   );
 }
@@ -580,6 +587,7 @@ export default function PlatformPage() {
   const items = (
     [
       { value: 'organisations', label: 'Organisations' },
+      { value: 'entitlements', label: 'Modules & access' },
       { value: 'pricing', label: 'Plans & pricing' },
       { value: 'invoices', label: 'Invoices' },
       { value: 'payments', label: 'Payments & settlements' },
@@ -599,6 +607,7 @@ export default function PlatformPage() {
       <Tabs label="Platform sections" value={current} onChange={setTab} items={items} />
       <div id={`${current}-panel`} role="tabpanel">
         {current === 'organisations' && <Organisations />}
+        {current === 'entitlements' && <PlatformEntitlements />}
         {current === 'pricing' && <PricingAdmin />}
         {current === 'invoices' && <PlatformInvoices />}
         {current === 'payments' && <PlatformPayments />}

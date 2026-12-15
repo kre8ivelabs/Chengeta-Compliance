@@ -1,3 +1,4 @@
+import { memberAccess, SUPPORT_PERMISSIONS } from '../access/rbac.ts';
 import type { NextFunction, Request, Response } from 'express';
 import type { Db } from '../db.ts';
 import type { OrganisationRole } from '../../../src/types/auth.ts';
@@ -48,9 +49,9 @@ export function requireTenant(db: Db) {
     const denied = forbidden('You do not have access to this organisation.');
     if (!UUID.test(orgId)) return next(denied);
 
-    const membership = await db.membership.findUnique({ where: { userId_organisationId: { userId: auth.userId, organisationId: orgId } } });
-    if (membership && membership.status === 'active') {
-      req.tenant = { orgId, role: membership.role as OrganisationRole, support: null };
+    const member = await memberAccess(db, auth.userId, orgId);
+    if (member) {
+      req.tenant = { orgId, role: member.role, support: null, permissions: member.permissions, customRole: member.customRole };
       return next();
     }
     if (auth.platformAdmin) {
@@ -59,7 +60,7 @@ export function requireTenant(db: Db) {
         orderBy: { expiresAt: 'desc' },
       });
       if (grant) {
-        req.tenant = { orgId, role: 'auditor', support: { grantId: grant.id, scope: grant.scope === 'metadata_and_documents' ? 'metadata_and_documents' : 'metadata', expiresAt: grant.expiresAt } };
+        req.tenant = { orgId, role: 'auditor', support: { grantId: grant.id, scope: grant.scope === 'metadata_and_documents' ? 'metadata_and_documents' : 'metadata', expiresAt: grant.expiresAt }, permissions: SUPPORT_PERMISSIONS, customRole: null };
         // Each request made under support access is recorded for the customer.
         await db.auditEvent.create({
           data: {
@@ -72,6 +73,7 @@ export function requireTenant(db: Db) {
             actor: auth.name,
             actorRole: 'CHENGETA Support (customer-approved access)',
             ip: req.ip ?? null,
+            requestId: req.requestId ?? null,
           },
         });
         // Read-only: the one POST allowed asks for a download link, which the route checks against the grant's scope.

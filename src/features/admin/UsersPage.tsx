@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
-import { Check, Copy, MailWarning, MoreHorizontal, Plus, ShieldCheck, Trash2, UserCog, UserMinus, UserPlus } from 'lucide-react';
+import { Check, Copy, KeyRound, MailWarning, MoreHorizontal, Plus, ShieldCheck, Trash2, UserCog, UserMinus, UserPlus } from 'lucide-react';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Card, CardBody, CardHeader } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -18,19 +18,21 @@ import { SearchInput } from '@/components/forms/SearchInput';
 import { useToast } from '@/components/feedback/ToastProvider';
 import { useAuth } from '@/app/contexts/AuthContext';
 import { useMembers, useSettings } from '@/hooks/useOperationsQueries';
-import { useBilling, useChangeRole, useInviteUsers, useRenewInvitation, useSetMemberStatus } from '@/hooks/useCommercialQueries';
+import { useBilling, useInviteUsers, useRenewInvitation, useSetMemberStatus } from '@/hooks/useCommercialQueries';
 import { usePermission } from '@/hooks/usePermission';
+import { AccessHistory, AssignRoleModal, MemberAccessModal, RolesSection } from './AccessAdmin';
 import { useTabParam } from '@/hooks/useTabParam';
 import { ApiError, errorMessage } from '@/services/api/errors';
 import { ROLE_LABEL } from '@/constants/labels';
 import { ALL_PERMISSIONS, ROLE_PERMISSIONS, type Permission } from '@/constants/permissions';
+import { PERMISSIONS, PERMISSION_IDS } from '@/domain/permissions';
 import type { OrganisationRole } from '@/types/auth';
 import type { OrganisationMember } from '@/types/users';
 import type { Invitation } from '@/types/commercial';
 import { formatDate, formatRelative } from '@/utils/format';
 import { effectiveTerms } from '@/domain/entitlements';
 
-const TABS = ['members', 'roles'] as const;
+const TABS = ['members', 'roles', 'history'] as const;
 const ROLES = Object.keys(ROLE_LABEL) as OrganisationRole[];
 const ROLE_OPTIONS = ROLES.map((r) => ({ value: r, label: ROLE_LABEL[r] }));
 const STATUS: Record<OrganisationMember['status'], { label: string; tone: BadgeTone }> = {
@@ -39,33 +41,8 @@ const STATUS: Record<OrganisationMember['status'], { label: string; tone: BadgeT
   deactivated: { label: 'Deactivated', tone: 'neutral' },
 };
 
-export const PERMISSION_LABEL: Record<Permission, string> = {
-  'vehicles:write': 'Add and edit vehicles',
-  'drivers:write': 'Add and edit drivers',
-  'drivers:assign': 'Assign drivers to vehicles',
-  'compliance:update': 'Capture and renew compliance records',
-  'compliance:check': 'Run the fleet compliance check',
-  'fines:write': 'Record traffic notices and disputes',
-  'fines:verify': 'Verify traffic notices and official receipts',
-  'fines:pay': 'Start official-portal payment of traffic notices',
-  'compliance:verify': 'Verify or reject records and documents',
-  'documents:upload': 'Upload documents',
-  'documents:delete': 'Delete documents',
-  'alerts:manage': 'Manage alerts and reminders',
-  'insurance:write': 'Manage insurance and claims',
-  'inspections:write': 'Schedule and record inspections',
-  'tolls:write': 'Manage toll accounts and transactions',
-  'finance:write': 'Record budgets, costs and exchange rates',
-  'reports:export': 'Run and export reports',
-  'audit:read': 'View the audit log',
-  'settings:manage': 'Change organisation settings',
-  'users:manage': 'Invite users and change roles',
-  'integrations:manage': 'Configure integrations',
-  'billing:manage': 'Manage subscription and billing',
-  'support:write': 'Raise support tickets',
-  'payments:manage': 'Record obligations, quotations and payment requests',
-  'payments:approve': 'Approve payments and refunds',
-};
+/** Plain-language labels for every permission, from the shared catalogue. */
+export const PERMISSION_LABEL: Record<Permission, string> = Object.fromEntries(PERMISSION_IDS.map((p) => [p, PERMISSIONS[p].label])) as Record<Permission, string>;
 
 type Row = Invitation & { key: number };
 
@@ -182,60 +159,10 @@ export function InvitationLinks({ links, onClose }: { links: { email: string; ur
   );
 }
 
-function RoleModal({ member, onClose }: { member: OrganisationMember | null; onClose: () => void }) {
-  const change = useChangeRole();
-  const { notify } = useToast();
-  const [role, setRole] = useState<OrganisationRole>(member?.role ?? 'fleet_manager');
-  const [error, setError] = useState<string | null>(null);
-  if (!member) return null;
-  const submit = async () => {
-    try {
-      await change.mutateAsync({ memberId: member.id, role });
-      notify({ tone: 'success', title: 'Role changed', description: `${member.name} is now ${ROLE_LABEL[role]}.` });
-      onClose();
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  };
-  return (
-    <Modal
-      open
-      onClose={onClose}
-      size="sm"
-      title={`Change role for ${member.name}`}
-      description="The new permissions apply from their next action."
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button loading={change.isPending} disabled={role === member.role} onClick={() => void submit()}>
-            Change role
-          </Button>
-        </>
-      }
-    >
-      <div className="space-y-3">
-        <FormField label="Role" error={error ?? undefined}>
-          {(ids) => <Select id={ids.id} aria-describedby={ids.describedBy} value={role} onChange={(e) => setRole(e.target.value as OrganisationRole)} options={ROLE_OPTIONS} />}
-        </FormField>
-        <ul className="space-y-1 text-xs text-ink-secondary">
-          {ROLE_PERMISSIONS[role].map((p) => (
-            <li key={p} className="flex items-center gap-1.5">
-              <Check className="h-3.5 w-3.5 text-success" aria-hidden /> {PERMISSION_LABEL[p]}
-            </li>
-          ))}
-          {ROLE_PERMISSIONS[role].length === 0 && <li>Read-only access.</li>}
-        </ul>
-      </div>
-    </Modal>
-  );
-}
-
 function RoleMatrix() {
   return (
     <Card>
-      <CardHeader title="Roles and permissions" subtitle="Every member can view their organisation’s records. These permissions govern changes and sensitive information. CHENGETA enforces them on the server for every request." />
+      <CardHeader title="Default role matrix" subtitle="What each default role can do. CHENGETA enforces these permissions on the server for every request, and only for modules included in your plan." />
       <CardBody className="overflow-x-auto p-0">
         <table className="w-full min-w-[860px] text-sm">
           <caption className="sr-only">Permissions by role</caption>
@@ -274,7 +201,12 @@ function RoleMatrix() {
 export default function UsersPage() {
   const members = useMembers();
   const billing = useBilling();
-  const canManage = usePermission('users:manage');
+  const canInvite = usePermission('users.invite');
+  const canAssign = usePermission('roles.manage');
+  const canDeactivate = usePermission('users.deactivate');
+  const canViewRoles = usePermission('roles.read');
+  const canViewHistory = usePermission('audit.read');
+  const canManage = canInvite || canAssign || canDeactivate;
   const { user } = useAuth();
   const { notify } = useToast();
   const setStatus = useSetMemberStatus();
@@ -286,6 +218,7 @@ export default function UsersPage() {
   const [links, setLinks] = useState<{ email: string; url: string }[] | null>(null);
   const renew = useRenewInvitation();
   const [roleFor, setRoleFor] = useState<OrganisationMember | null>(null);
+  const [accessFor, setAccessFor] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ member: OrganisationMember; to: 'active' | 'deactivated' } | null>(null);
 
   const rows = useMemo(() => (members.data ?? []).filter((m) => (!role || m.role === role) && (!status || m.status === status)), [members.data, role, status]);
@@ -307,7 +240,19 @@ export default function UsersPage() {
           </div>
         ),
       },
-      { accessorKey: 'role', header: 'Role', cell: ({ row }) => ROLE_LABEL[row.original.role] },
+      {
+        id: 'role',
+        accessorFn: (m) => m.customRole?.name ?? ROLE_LABEL[m.role],
+        header: 'Role',
+        cell: ({ row }) =>
+          row.original.customRole ? (
+            <span>
+              {row.original.customRole.name} <span className="text-xs text-ink-muted">(custom)</span>
+            </span>
+          ) : (
+            ROLE_LABEL[row.original.role]
+          ),
+      },
       { accessorKey: 'department', header: 'Department', cell: ({ row }) => row.original.department ?? '—' },
       { accessorKey: 'status', header: 'Status', cell: ({ row }) => <Badge tone={STATUS[row.original.status].tone}>{STATUS[row.original.status].label}</Badge> },
       {
@@ -320,13 +265,11 @@ export default function UsersPage() {
         header: () => <span className="sr-only">Actions</span>,
         cell: ({ row }) => {
           const m = row.original;
-          if (!canManage || m.email === user?.email) return null;
-          return (
-            <DropdownMenu
-              label={`Actions for ${m.name}`}
-              items={[
-                ...(m.status !== 'deactivated' ? [{ id: 'role', label: 'Change role', icon: <UserCog className="h-4 w-4" />, onSelect: () => setRoleFor(m) }] : []),
-                ...(m.status === 'invited'
+          const self = m.email === user?.email;
+          const items = [
+            { id: 'access', label: 'View effective access', icon: <KeyRound className="h-4 w-4" />, onSelect: () => setAccessFor(m.id) },
+            ...(!self && canAssign && m.status !== 'deactivated' ? [{ id: 'role', label: 'Change role', icon: <UserCog className="h-4 w-4" />, onSelect: () => setRoleFor(m) }] : []),
+            ...(!self && canInvite && m.status === 'invited'
                   ? [
                       {
                         id: 'renew',
@@ -340,10 +283,18 @@ export default function UsersPage() {
                       },
                     ]
                   : []),
-                m.status === 'deactivated'
-                  ? { id: 'reactivate', label: 'Reactivate', icon: <UserPlus className="h-4 w-4" />, onSelect: () => setConfirm({ member: m, to: 'active' }) }
-                  : { id: 'deactivate', label: m.status === 'invited' ? 'Withdraw invitation' : 'Deactivate', tone: 'danger' as const, icon: <UserMinus className="h-4 w-4" />, onSelect: () => setConfirm({ member: m, to: 'deactivated' }) },
-              ]}
+            ...(!self && canDeactivate
+              ? [
+                  m.status === 'deactivated'
+                    ? { id: 'reactivate', label: 'Reactivate', icon: <UserPlus className="h-4 w-4" />, onSelect: () => setConfirm({ member: m, to: 'active' }) }
+                    : { id: 'deactivate', label: m.status === 'invited' ? 'Withdraw invitation' : 'Deactivate', tone: 'danger' as const, icon: <UserMinus className="h-4 w-4" />, onSelect: () => setConfirm({ member: m, to: 'deactivated' }) },
+                ]
+              : []),
+          ];
+          return (
+            <DropdownMenu
+              label={`Actions for ${m.name}`}
+              items={items}
               trigger={({ toggle, ariaProps }) => (
                 <Button size="icon-sm" variant="ghost" onClick={toggle} {...ariaProps} aria-label={`Actions for ${m.name}`}>
                   <MoreHorizontal className="h-4 w-4" />
@@ -354,7 +305,7 @@ export default function UsersPage() {
         },
       },
     ],
-    [canManage, user?.email, renew, notify],
+    [canAssign, canInvite, canDeactivate, user?.email, renew, notify],
   );
 
   return (
@@ -363,14 +314,19 @@ export default function UsersPage() {
         title="Users & Roles"
         description={maxUsers === null ? `${seats} active or invited users.` : `${seats} of ${maxUsers} users on your ${billing.data?.plan.name ?? ''} plan.`}
         actions={
-          canManage && (
+          canInvite && (
             <Button onClick={() => setInviting(true)}>
               <UserPlus className="h-4 w-4" aria-hidden /> Invite users
             </Button>
           )
         }
       />
-      <Tabs label="Users sections" value={tab} onChange={setTab} items={[{ value: 'members', label: 'Members', count: members.data?.length }, { value: 'roles', label: 'Roles & permissions' }]} />
+      <Tabs label="Users sections" value={tab} onChange={setTab} items={[
+          { value: 'members', label: 'Members', count: members.data?.length },
+          ...(canViewRoles ? [{ value: 'roles' as const, label: 'Roles & permissions' }] : []),
+          ...(canViewHistory ? [{ value: 'history' as const, label: 'Access history' }] : []),
+        ]}
+      />
       {tab === 'members' && (
         <div id="members-panel" role="tabpanel">
           {members.isError ? (
@@ -387,20 +343,27 @@ export default function UsersPage() {
           )}
           {!canManage && (
             <p className="mt-3 flex items-center gap-1.5 text-xs text-ink-muted">
-              <ShieldCheck className="h-3.5 w-3.5" aria-hidden /> Only an organisation administrator can invite users or change roles.
+              <ShieldCheck className="h-3.5 w-3.5" aria-hidden /> Your role does not include inviting users or changing roles.
             </p>
           )}
         </div>
       )}
-      {tab === 'roles' && (
-        <div id="roles-panel" role="tabpanel">
+      {tab === 'roles' && canViewRoles && (
+        <div id="roles-panel" role="tabpanel" className="space-y-4">
+          <RolesSection />
           <RoleMatrix />
+        </div>
+      )}
+      {tab === 'history' && canViewHistory && (
+        <div id="history-panel" role="tabpanel">
+          <AccessHistory />
         </div>
       )}
 
       <InviteModal open={inviting} onClose={() => setInviting(false)} onInvited={setLinks} />
       <InvitationLinks links={links} onClose={() => setLinks(null)} />
-      <RoleModal key={roleFor?.id ?? 'none'} member={roleFor} onClose={() => setRoleFor(null)} />
+      <AssignRoleModal key={roleFor?.id ?? 'none'} member={roleFor} onClose={() => setRoleFor(null)} />
+      <MemberAccessModal memberId={accessFor} onClose={() => setAccessFor(null)} />
       <ConfirmDialog
         open={!!confirm}
         title={confirm?.to === 'active' ? `Reactivate ${confirm.member.name}?` : confirm?.member.status === 'invited' ? 'Withdraw invitation?' : `Deactivate ${confirm?.member.name ?? ''}?`}

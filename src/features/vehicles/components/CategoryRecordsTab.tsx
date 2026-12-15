@@ -29,7 +29,7 @@ interface CategoryRecordsTabProps {
 
 /** Current record and history for one category (insurance, inspections, permits). */
 export function CategoryRecordsTab({ category, records, required, vehicleId, title, details, onUpdate, footnote, historyColumns }: CategoryRecordsTabProps) {
-  const canUpdate = usePermission('compliance:update');
+  const canUpdate = usePermission('compliance.update');
   const label = COMPLIANCE_CATEGORY_LABEL[category];
   if (!records) return <Skeleton className="h-64" />;
   const mine = records.filter((r) => r.category === category);

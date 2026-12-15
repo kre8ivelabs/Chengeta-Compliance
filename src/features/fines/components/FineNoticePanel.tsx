@@ -62,9 +62,11 @@ export function FineNoticePanel({ id, onClose }: { id: string; onClose: () => vo
 }
 
 function Body({ n }: { n: FineNoticeDetail }) {
-  const canWrite = usePermission('fines:write');
-  const canVerify = usePermission('fines:verify');
-  const canPay = usePermission('fines:pay');
+  const canWrite = usePermission('fines.update');
+  const canVerify = usePermission('fines.verify');
+  const canVerifyReceipt = usePermission('fines.payment.verify');
+  const canDispute = usePermission('fines.dispute.manage');
+  const canPay = usePermission('fines.payment.initiate');
   const drivers = useDrivers();
   const { notify } = useToast();
   const verify = useVerifyFine();
@@ -145,7 +147,7 @@ function Body({ n }: { n: FineNoticeDetail }) {
             Record official receipt
           </Button>
         )}
-        {canWrite && !settled && DISPUTE_FLOW[n.disputeStatus].includes('open') && (
+        {canDispute && !settled && DISPUTE_FLOW[n.disputeStatus].includes('open') && (
           <Button size="sm" variant="secondary" onClick={() => setAction('dispute')}>
             Dispute
           </Button>
@@ -326,7 +328,7 @@ function Body({ n }: { n: FineNoticeDetail }) {
                   {p.verifiedBy && ` · ${p.status === 'verified' ? 'verified' : 'rejected'} by ${p.verifiedBy}`}
                   {p.rejectionReason && ` · ${p.rejectionReason}`}
                 </p>
-                {canVerify && p.status === 'pending_verification' && (
+                {canVerifyReceipt && p.status === 'pending_verification' && (
                   <div className="mt-2 flex flex-wrap gap-2">
                     <Button size="sm" loading={review.isPending && f.receiptId === p.id} onClick={() => { set({ receiptId: p.id }); void run(() => review.mutateAsync({ receiptId: p.id, decision: 'verified', reason: f.note.trim() || undefined }), 'Receipt verified', 'The notice is now Paid.'); }}>
                       Verify receipt
@@ -339,7 +341,7 @@ function Body({ n }: { n: FineNoticeDetail }) {
               </li>
             ))}
           </ul>
-          {canVerify && pendingReceipts.length > 0 && action !== 'reject_receipt' && (
+          {canVerifyReceipt && pendingReceipts.length > 0 && action !== 'reject_receipt' && (
             <FormField label="Note for the verification (required if the amount differs from the notice)" className="mt-3">
               {(ids) => <Input id={ids.id} value={f.note} onChange={(e) => set({ note: e.target.value })} />}
             </FormField>
@@ -376,7 +378,7 @@ function Body({ n }: { n: FineNoticeDetail }) {
               </li>
             ))}
           </ul>
-          {canWrite && activeDispute && (
+          {canDispute && activeDispute && (
             <div className="mt-3 space-y-3 rounded-lg border border-line p-4">
               <div className="grid gap-3 sm:grid-cols-2">
                 <FormField label="Move the dispute to">

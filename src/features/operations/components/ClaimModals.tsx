@@ -130,7 +130,7 @@ export function NewClaimModal({ open, onClose }: { open: boolean; onClose: () =>
 
 export function ClaimDetailModal({ claim, onClose }: { claim: ClaimView | null; onClose: () => void }) {
   const update = useUpdateClaimStatus();
-  const canWrite = usePermission('insurance:write');
+  const canWrite = usePermission('insurance.manage');
   const { notify } = useToast();
   const [next, setNext] = useState<ClaimStatus | ''>('');
   const [note, setNote] = useState('');

@@ -88,8 +88,8 @@ async function upgradeLines(tx: Tx, before: SubWithPlan, after: SubWithPlan) {
 
 export function billingRoutes(db: Db): Router {
   const r = Router();
-  const manager = (req: Parameters<typeof requirePermission>[0]) => {
-    const t = requirePermission(req, 'billing:manage');
+  const manager = (req: Parameters<typeof requirePermission>[0], permission: 'subscription.manage' | 'subscription.invoices.pay' = 'subscription.manage') => {
+    const t = requirePermission(req, permission);
     if (t.support) throw forbidden('Support access is read-only.');
     return t;
   };
@@ -193,7 +193,6 @@ export function billingRoutes(db: Db): Router {
 
   r.post('/billing/cancellation', async (req, res) => {
     const t = manager(req);
-    if (t.role !== 'organisation_admin') throw forbidden('Only an organisation administrator can cancel the subscription.');
     const { cancel } = parse(z.object({ cancel: z.boolean() }), req.body);
     await serial(db, async (tx) => {
       const sub = await tx.subscription.findUniqueOrThrow({ where: { organisationId: t.orgId } });
@@ -211,7 +210,7 @@ export function billingRoutes(db: Db): Router {
    * never marks the invoice paid: CHENGETA finance confirms receipt first.
    */
   r.post('/billing/invoices/:id/payment-reference', async (req, res) => {
-    const t = manager(req);
+    const t = manager(req, 'subscription.invoices.pay');
     const id = parse(uuid, req.params.id);
     const { reference } = parse(z.object({ reference: z.string().trim().min(4, 'Enter the payment reference from your bank (4–60 characters).').max(60) }), req.body);
     await serial(db, async (tx) => {

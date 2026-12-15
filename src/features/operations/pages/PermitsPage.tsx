@@ -76,7 +76,7 @@ export default function PermitsPage() {
   const [tab, setTab] = useTabParam(TABS, 'register');
   const rows = useRecordRows(['permit']);
   const settings = useSettings();
-  const canManage = usePermission('settings:manage');
+  const canManage = usePermission('organisation.settings.manage');
   const [category, setCategory] = useState('');
   const [editing, setEditing] = useState<PermitCategory | 'new' | null>(null);
   const categories = settings.data?.permitCategories ?? [];

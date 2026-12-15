@@ -15,7 +15,7 @@ import { summariseSpend } from '@/domain/finance';
 import { aggregateScore } from '@/domain/compliance/evaluate';
 import { ApiError } from '@/services/api/errors';
 import { toIsoDate } from '@/utils/dates';
-import { roleHas } from '@/domain/permissions';
+import { mockHasPermission } from './access.mock';
 import { mockDelay } from './delay';
 import { auditTarget, currentActor, currentRole, evaluateDriver, evaluateVehicle, getDataset, newId, recordAudit, requirePermission } from './db';
 import { MOCK_ORGANISATIONS } from './data/organisations';
@@ -278,7 +278,7 @@ const builders: Record<ReportId, (ds: MockDataset, p: ReportParams, now: Date) =
 function validate(id: ReportId, params: ReportParams) {
   const def = REPORTS.find((r) => r.id === id);
   if (!def) throw new ApiError(404, { code: 'not_found', message: 'Report was not found.' });
-  if (def.permission && !roleHas(currentRole(), def.permission)) throw new ApiError(403, { code: 'forbidden', message: 'Your role does not allow this report.' });
+  if (def.permission && !mockHasPermission(def.permission)) throw new ApiError(403, { code: 'forbidden', message: 'Your role does not allow this report.' });
   const p: ReportParams = { ...params };
   if (def.uses.dateRange) {
     if (!p.from || !p.to || !DATE_RE.test(p.from) || !DATE_RE.test(p.to) || p.from > p.to) throw new ApiError(422, { code: 'validation_error', message: 'Choose a valid date range.' });
@@ -311,10 +311,10 @@ export const mockReportService = {
   },
   /** Exports are audited. The file itself is built in the browser from the report just generated. */
   async recordExport(orgId: string, id: ReportId, format: 'csv' | 'pdf', rows: number): Promise<void> {
-    requirePermission('reports:export');
+    requirePermission('reports.export');
     const def = REPORTS.find((r) => r.id === id);
     if (!def) throw new ApiError(404, { code: 'not_found', message: 'Report was not found.' });
-    if (def.permission && !roleHas(currentRole(), def.permission)) throw new ApiError(403, { code: 'forbidden', message: 'Your role does not allow this report.' });
+    if (def.permission && !mockHasPermission(def.permission)) throw new ApiError(403, { code: 'forbidden', message: 'Your role does not allow this report.' });
     recordAudit(orgId, { entity: 'report', entityId: newId('rep'), vehicleId: null, driverId: null, action: 'exported', summary: `exported the ${def.title.toLowerCase()} report as ${format.toUpperCase()} (${rows} rows, ${toIsoDate(new Date())}).` });
     return mockDelay(undefined, 100);
   },

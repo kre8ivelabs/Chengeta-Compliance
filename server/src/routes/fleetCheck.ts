@@ -5,7 +5,6 @@ import type { ComplianceCheck as CheckRow, Prisma } from '../../generated/client
 import { requirePermission, tenantOf } from '../context.ts';
 import { writeAudit } from '../audit.ts';
 import { HttpError, notFound } from '../errors.ts';
-import { assertModule } from '../commercial.ts';
 import { loadPolicy } from '../evaluation.ts';
 import { liveCategories } from '../integrationStatus.ts';
 import { parse } from '../validation.ts';
@@ -144,14 +143,6 @@ export async function checkFindings(db: Db, checkId: string): Promise<VehicleFin
 
 export function fleetCheckRoutes(db: Db): Router {
   const r = Router();
-  r.use('/compliance/checks', async (req, _res, next) => {
-    try {
-      await assertModule(db, req.tenant!.orgId, 'compliance_register');
-      next();
-    } catch (e) {
-      next(e);
-    }
-  });
 
   r.get('/compliance/checks', async (req, res) => {
     const { orgId } = tenantOf(req);
@@ -160,7 +151,7 @@ export function fleetCheckRoutes(db: Db): Router {
   });
 
   r.post('/compliance/checks', async (req, res) => {
-    const t = requirePermission(req, 'compliance:check');
+    const t = requirePermission(req, 'compliance.check');
     const options = parse(runInput, req.body ?? {});
     const c = await performFleetCheck(db, t.orgId, { name: t.auth.name, userId: t.auth.userId, trigger: 'web' }, options, req);
     res.status(201).json({ data: { ...checkDto(c), vehicles: await checkFindings(db, c.id) } });
@@ -173,7 +164,7 @@ export function fleetCheckRoutes(db: Db): Router {
   });
 
   r.get('/compliance/checks/:id/export.csv', async (req, res) => {
-    const t = requirePermission(req, 'reports:export');
+    const t = requirePermission(req, 'compliance.export');
     const c = await findCheck(db, t.orgId, req.params.id);
     const csv = fleetCheckCsv({ summary: c.summary as unknown as CheckSummary, vehicles: await checkFindings(db, c.id) }, { checkId: c.id, ranAt: c.startedAt.toISOString(), ranBy: c.ranBy }, labelOf);
     await writeAudit(db, req, { entity: 'compliance_check', entityId: c.id, action: 'exported', summary: 'exported the findings of a fleet compliance check.' });

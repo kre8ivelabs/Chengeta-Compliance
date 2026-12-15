@@ -15,7 +15,6 @@ import { Input } from '@/components/forms/Input';
 import { Select } from '@/components/forms/Select';
 import { Checkbox } from '@/components/forms/Checkbox';
 import { useToast } from '@/components/feedback/ToastProvider';
-import { useAuth } from '@/app/contexts/AuthContext';
 import { useSettings, useUpdateSettings } from '@/hooks/useOperationsQueries';
 import { useDecideSupportAccess, useRevokeSupportAccess, useSupportAccess } from '@/hooks/useCommercialQueries';
 import { usePermission } from '@/hooks/usePermission';
@@ -661,9 +660,8 @@ function SupportAccessTab({ settings }: { settings: OrganisationSettings }) {
 
 export default function OrganisationSettingsPage() {
   const settings = useSettings();
-  const canManage = usePermission('settings:manage');
-  const { user } = useAuth();
-  const isOrgAdmin = user?.role === 'organisation_admin';
+  const canManage = usePermission('organisation.settings.manage');
+  const isOrgAdmin = usePermission('support_access.manage');
   const tabs = TABS.filter((t) => t !== 'support-access' || isOrgAdmin);
   const [tab, setTab] = useTabParam<Tab>(tabs, 'business');
 

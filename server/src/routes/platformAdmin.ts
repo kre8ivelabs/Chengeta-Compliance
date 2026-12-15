@@ -14,12 +14,17 @@ import { loadSettings } from '../evaluation.ts';
 import { loadTickets, STAFF_TRANSITIONS, TICKET_STATUS_LABEL, ticketEvent } from '../support.ts';
 import { queueEmail } from '../email.ts';
 import { addPeriod, ALL_MODULES } from '../../../src/domain/entitlements.ts';
+import { LEGACY_MODULE_MAP, isModuleId, normaliseModules } from '../../../src/domain/modules.ts';
+import { writeAccessAudit } from '../access/audit.ts';
+import { getOrganisationEntitlements } from '../access/entitlements.ts';
 import { PLATFORM_ROLE_LABEL, PLATFORM_ROLE_PERMISSIONS, PLATFORM_ROLES, isPlatformStaffRole, platformRoleHas } from '../../../src/domain/platformPermissions.ts';
 import type { BillingPeriod, ModuleKey, PlatformAuditEntry, PlatformOrganisationRow, PlatformOverview, SupportAccessRequest, SupportGrant, SystemHealthCheck, TicketStatus } from '../../../src/types/commercial.ts';
 
 const DAY = 86_400_000;
 const reason = z.string();
-const MODULE = z.enum(ALL_MODULES as [ModuleKey, ...ModuleKey[]]);
+/** A module id; ids used before the module catalogue are accepted and expanded (src/domain/modules.ts). */
+const MODULE = z.string().max(40).refine((m) => isModuleId(m) || m in LEGACY_MODULE_MAP, 'Unknown module.');
+const MODULES_IN = z.array(MODULE).max(40).transform((ms) => normaliseModules(ms));
 const minorOrNull = z.number().int().min(0).max(100_000_000).nullable();
 const countOrNull = z.number().int().min(1).max(1_000_000).nullable();
 
@@ -57,8 +62,9 @@ export function platformAdminRoutes(db: Db, env: Env): Router {
     return orgs.map((o) => {
       const s = settings.find((x) => x.organisationId === o.id)?.data as { onboarding?: { completedAt: string | null } } | undefined;
       const used: ModuleKey[] = [];
-      if (o._count.vehicles || count(drivers, o.id)) used.push('compliance_register');
-      if (count(records, o.id)) used.push('renewals');
+      if (o._count.vehicles) used.push('vehicles');
+      if (count(drivers, o.id)) used.push('drivers');
+      if (count(records, o.id)) used.push('compliance', 'renewals');
       if (count(documents, o.id)) used.push('documents');
       return {
         id: o.id,
@@ -118,11 +124,13 @@ export function platformAdminRoutes(db: Db, env: Env): Router {
     ]);
     const monthAgo = new Date(Date.now() - 30 * DAY);
     const subs = await db.subscription.findMany({ include: { plan: true } });
+    const adjustments = await db.organisationModuleEntitlement.findMany({ where: { revokedAt: null } });
+    const modulesOf = (sub: (typeof subs)[number]) => effectiveModules(sub, adjustments.filter((x) => x.organisationId === sub.organisationId));
     const data: PlatformOverview = {
       organisations,
       plans: plans.map(planDto),
       health,
-      moduleAdoption: ALL_MODULES.map((m) => ({ module: m, organisations: subs.filter((s) => effectiveModules(s).includes(m)).length })),
+      moduleAdoption: ALL_MODULES.map((m) => ({ module: m, organisations: subs.filter((s) => modulesOf(s).includes(m)).length })),
       integrationStatus: [],
       supportActivity: {
         open: tickets.filter((t) => !['resolved', 'closed', 'waiting_for_customer'].includes(t.status)).length,
@@ -170,7 +178,7 @@ export function platformAdminRoutes(db: Db, env: Env): Router {
         createdAt: org.createdAt.toISOString(),
         contact: { email: settings.business.email, phone: settings.business.phone },
         subscription: org.subscription
-          ? { planCode: org.subscription.plan.code, planName: org.subscription.plan.name, status: org.subscription.status, billingPeriod: org.subscription.billingPeriod, trialEndsAt: org.subscription.trialEndsAt?.toISOString() ?? null, currentPeriodEnd: org.subscription.currentPeriodEnd?.toISOString() ?? null, customTerms: org.subscription.customTerms, moduleOverrides: org.subscription.moduleOverrides, modules: effectiveModules(org.subscription) }
+          ? { planCode: org.subscription.plan.code, planName: org.subscription.plan.name, status: org.subscription.status, billingPeriod: org.subscription.billingPeriod, trialEndsAt: org.subscription.trialEndsAt?.toISOString() ?? null, currentPeriodEnd: org.subscription.currentPeriodEnd?.toISOString() ?? null, customTerms: org.subscription.customTerms, moduleOverrides: org.subscription.moduleOverrides, modules: (await getOrganisationEntitlements(db, org.id)).entitled }
           : null,
         usage,
         onboardingComplete: !settings.onboarding || !!settings.onboarding.completedAt,
@@ -194,6 +202,7 @@ export function platformAdminRoutes(db: Db, env: Env): Router {
       if (org.accountStatus === body.status) throw conflict(`The organisation is already ${body.status}.`);
       await tx.organisation.update({ where: { id }, data: { accountStatus: body.status, suspendedReason: body.status === 'suspended' ? why : null } });
       await platformAudit(tx, a, body.status === 'suspended' ? 'organisation_suspended' : 'organisation_reactivated', id, `${body.status === 'suspended' ? 'Suspended' : 'Reactivated'} ${org.name}: ${why}`);
+      await writeAccessAudit(tx, req, { organisationId: id, action: 'subscription_access_changed', resourceType: 'organisation_account', resourceId: id, before: { accountStatus: org.accountStatus }, after: { accountStatus: body.status }, reason: why });
       await tx.auditEvent.create({ data: { organisationId: id, entity: 'organisation', entityId: id, action: body.status === 'suspended' ? 'account_suspended' : 'account_reactivated', summary: `${body.status === 'suspended' ? 'suspended' : 'reactivated'} the account: ${why}`, actorId: a.userId, actor: a.name, actorRole: 'CHENGETA Platform Administration', ip: req.ip ?? null } });
     });
     res.json({ data: (await organisationRows()).find((o) => o.id === id) });
@@ -234,7 +243,7 @@ export function platformAdminRoutes(db: Db, env: Env): Router {
         .nullable(),
       reason,
     }),
-    z.object({ action: z.literal('set_modules'), add: z.array(MODULE).max(10), remove: z.array(MODULE).max(10), reason }),
+    z.object({ action: z.literal('set_modules'), add: MODULES_IN, remove: MODULES_IN, reason }),
     z.object({ action: z.literal('cancel'), reason }),
     z.object({ action: z.literal('reinstate'), reason }),
   ]);
@@ -272,7 +281,15 @@ export function platformAdminRoutes(db: Db, env: Env): Router {
         case 'set_modules': {
           const both = body.add.filter((m) => body.remove.includes(m));
           if (both.length) throw invalid('A module cannot be both added and removed.');
-          await tx.subscription.update({ where: { id: sub.id }, data: { moduleOverrides: (body.add.length || body.remove.length ? { add: body.add, remove: body.remove, reason: why, by: a.name, at: new Date().toISOString() } : null) as unknown as Prisma.InputJsonValue, version: { increment: 1 } } });
+          // The override rows are the record; the JSON column is kept in step for rollback.
+          const before = await tx.organisationModuleEntitlement.findMany({ where: { organisationId: id, source: 'override', revokedAt: null } });
+          const now = new Date();
+          await tx.organisationModuleEntitlement.updateMany({ where: { organisationId: id, source: 'override', revokedAt: null }, data: { revokedAt: now, revokedById: a.userId, revokedBy: a.name, revokeReason: why } });
+          for (const [effect, list] of [['grant', body.add], ['revoke', body.remove]] as const) {
+            for (const moduleId of list) await tx.organisationModuleEntitlement.create({ data: { organisationId: id, moduleId, source: 'override', effect, reason: why, grantedById: a.userId, grantedBy: a.name } });
+          }
+          await tx.subscription.update({ where: { id: sub.id }, data: { moduleOverrides: (body.add.length || body.remove.length ? { add: body.add, remove: body.remove, reason: why, by: a.name, at: now.toISOString() } : null) as unknown as Prisma.InputJsonValue, version: { increment: 1 } } });
+          await writeAccessAudit(tx, req, { organisationId: id, action: 'entitlement_overrides_set', resourceType: 'organisation_entitlements', resourceId: id, before: before.map((b) => ({ moduleId: b.moduleId, effect: b.effect })), after: [...body.add.map((m) => ({ moduleId: m, effect: 'grant' })), ...body.remove.map((m) => ({ moduleId: m, effect: 'revoke' }))], reason: why });
           summary = `Set module entitlements (added: ${body.add.join(', ') || 'none'}; removed: ${body.remove.join(', ') || 'none'})`;
           break;
         }
@@ -293,6 +310,10 @@ export function platformAdminRoutes(db: Db, env: Env): Router {
       }
       await subEvent(tx, id, `CHENGETA (${a.name})`, body.action === 'set_terms' || body.action === 'set_modules' ? 'terms_changed' : body.action === 'extend_trial' ? 'trial_started' : body.action === 'cancel' ? 'suspended' : body.action === 'reinstate' ? 'reactivated' : 'upgraded', `${summary}. Reason: ${why}`);
       await platformAudit(tx, a, `subscription_${body.action}`, id, `${summary} for ${sub.organisation.name}: ${why}`);
+      if (body.action !== 'set_modules') {
+        const after = await tx.subscription.findUniqueOrThrow({ where: { id: sub.id }, include: { plan: true } });
+        await writeAccessAudit(tx, req, { organisationId: id, action: 'subscription_access_changed', resourceType: 'subscription', resourceId: sub.id, before: { status: sub.status, plan: sub.plan.code }, after: { status: after.status, plan: after.plan.code, action: body.action }, reason: why });
+      }
     });
     res.json({ data: (await organisationRows()).find((o) => o.id === id) });
   });
@@ -348,7 +369,7 @@ export function platformAdminRoutes(db: Db, env: Env): Router {
     includedVehicles: countOrNull,
     includedUsers: countOrNull,
     additionalVehicleMinor: minorOrNull,
-    modules: z.array(MODULE).min(1),
+    modules: MODULES_IN.refine((ms) => ms.length > 0, 'Choose at least one module.'),
     restrictions: z.array(z.string().trim().min(1).max(120)).max(10),
     trialDays: z.number().int().min(0).max(90),
     active: z.boolean(),
@@ -370,6 +391,7 @@ export function platformAdminRoutes(db: Db, env: Env): Router {
       const updated = await tx.plan.update({ where: { id: p.id }, data: { ...next, currency: p.currency ?? 'USD', version: { increment: 1 }, updatedBy: a.name } });
       await tx.pricingChange.create({ data: { actorId: a.userId, actor: a.name, subject: `Plan ${p.name}`, version: updated.version, changes: changes as unknown as Prisma.InputJsonValue, reason: why } });
       await platformAudit(tx, a, 'pricing_changed', null, `Changed plan ${p.name} (version ${updated.version}): ${changes.map((c) => c.field).join(', ')}. Reason: ${why}`);
+      if (changes.some((c) => c.field === 'features')) await writeAccessAudit(tx, req, { action: 'plan_entitlements_changed', resourceType: 'plan', resourceId: p.code, before: { modules: p.features }, after: { modules: next.features }, reason: why });
       return updated;
     });
     res.json({ data: planDto(plan) });

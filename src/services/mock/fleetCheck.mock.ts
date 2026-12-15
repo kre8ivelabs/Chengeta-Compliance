@@ -25,7 +25,7 @@ export const mockFleetCheckService = {
     return mockDelay(structuredClone(c), 120);
   },
   async run(orgId: string, options: Partial<CheckOptions> = {}): Promise<FleetCheckRun> {
-    requirePermission('compliance:check');
+    requirePermission('compliance.check');
     const ds = getDataset(orgId);
     const policy = ds.settings.policy;
     const records: CheckRecord[] = ds.records
@@ -60,7 +60,7 @@ export const mockFleetCheckService = {
     return mockDelay(structuredClone(run), 600);
   },
   async exportCsv(orgId: string, id: string): Promise<string> {
-    requirePermission('reports:export');
+    requirePermission('compliance.export');
     const c = await this.get(orgId, id);
     recordAudit(orgId, { entity: 'organisation', entityId: id, vehicleId: null, driverId: null, action: 'exported', summary: 'exported the findings of a fleet compliance check.' });
     return fleetCheckCsv(c, { checkId: c.id, ranAt: c.startedAt, ranBy: c.ranBy }, labelOf);

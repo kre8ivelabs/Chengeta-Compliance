@@ -42,7 +42,7 @@ export function fleetRoutes(db: Db): Router {
   });
 
   r.post('/vehicles', async (req, res) => {
-    const t = requirePermission(req, 'vehicles:write');
+    const t = requirePermission(req, 'vehicles.create');
     const input = parse(vehicleInput, req.body);
     await assertChassis(db, t.orgId, input.chassisNumber, null);
     await assertVehicleCapacity(db, t.orgId);
@@ -54,7 +54,7 @@ export function fleetRoutes(db: Db): Router {
   });
 
   r.put('/vehicles/:id', async (req, res) => {
-    const t = requirePermission(req, 'vehicles:write');
+    const t = requirePermission(req, 'vehicles.update');
     await assertWritable(db, t.orgId);
     const before = await findVehicle(db, t.orgId, req.params.id);
     const input = parse(vehicleInput, req.body);
@@ -70,7 +70,7 @@ export function fleetRoutes(db: Db): Router {
   });
 
   r.post('/vehicles/bulk/operational-status', async (req, res) => {
-    const t = requirePermission(req, 'vehicles:write');
+    const t = requirePermission(req, 'vehicles.update');
     await assertWritable(db, t.orgId);
     const body = parse(z.object({ ids: z.array(uuid).min(1).max(500), status: operationalStatus }), req.body);
     const rows = await db.vehicle.findMany({ where: { organisationId: t.orgId, id: { in: body.ids } } });
@@ -86,7 +86,7 @@ export function fleetRoutes(db: Db): Router {
   });
 
   r.put('/vehicles/:id/driver', async (req, res) => {
-    const t = requirePermission(req, 'drivers:assign');
+    const t = requirePermission(req, 'drivers.assign');
     await assertWritable(db, t.orgId);
     const { driverId } = parse(z.object({ driverId: uuid }), req.body);
     const v = await findVehicle(db, t.orgId, req.params.id);
@@ -103,7 +103,7 @@ export function fleetRoutes(db: Db): Router {
   });
 
   r.delete('/vehicles/:id/driver', async (req, res) => {
-    const t = requirePermission(req, 'drivers:assign');
+    const t = requirePermission(req, 'drivers.assign');
     const v = await findVehicle(db, t.orgId, req.params.id);
     if (v.driverId) {
       await db.$transaction(async (tx) => {
@@ -159,7 +159,7 @@ export function fleetRoutes(db: Db): Router {
   });
 
   r.post('/drivers', async (req, res) => {
-    const t = requirePermission(req, 'drivers:write');
+    const t = requirePermission(req, 'drivers.create');
     await assertWritable(db, t.orgId);
     const { licenceExpiry, defensiveDrivingExpiry, medicalCertificateExpiry, ...fields } = parse(newDriverInput, req.body);
     const d = await db.$transaction(async (tx) => {
@@ -178,7 +178,7 @@ export function fleetRoutes(db: Db): Router {
   });
 
   r.put('/drivers/:id', async (req, res) => {
-    const t = requirePermission(req, 'drivers:write');
+    const t = requirePermission(req, 'drivers.update');
     await assertWritable(db, t.orgId);
     const before = await findDriver(db, t.orgId, req.params.id);
     const input = parse(driverInput, req.body);

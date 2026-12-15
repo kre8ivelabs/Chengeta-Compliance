@@ -14,7 +14,6 @@ import { Select } from '@/components/forms/Select';
 import { Textarea } from '@/components/forms/Textarea';
 import { SearchInput } from '@/components/forms/SearchInput';
 import { useToast } from '@/components/feedback/ToastProvider';
-import { useAuth } from '@/app/contexts/AuthContext';
 import { useOrganisation } from '@/app/contexts/OrganisationContext';
 import { usePermission } from '@/hooks/usePermission';
 import { useTabParam } from '@/hooks/useTabParam';
@@ -213,7 +212,7 @@ function TicketModal({ t, onClose }: { t: SupportTicket; onClose: () => void }) 
   const comment = useCommentTicket();
   const close = useCloseTicket();
   const reopen = useReopenTicket();
-  const canWrite = usePermission('support:write');
+  const canWrite = usePermission('support.write');
   const [reopenReason, setReopenReason] = useState('');
   const { notify } = useToast();
   const [text, setText] = useState('');
@@ -323,7 +322,7 @@ function TicketModal({ t, onClose }: { t: SupportTicket; onClose: () => void }) 
 
 function Tickets({ onNew, openId, setOpenId }: { onNew: () => void; openId: string | null; setOpenId: (id: string | null) => void }) {
   const tickets = useTickets();
-  const canWrite = usePermission('support:write');
+  const canWrite = usePermission('support.write');
   if (tickets.isError) return <ErrorState message={errorMessage(tickets.error)} onRetry={() => void tickets.refetch()} />;
   if (!tickets.data) return <PageSkeleton />;
   const selected = openId ? tickets.data.find((t) => t.id === openId) : null;
@@ -371,9 +370,9 @@ function Tickets({ onNew, openId, setOpenId }: { onNew: () => void; openId: stri
 export default function HelpPage() {
   const [tab, setTab] = useTabParam(TABS, 'articles');
   const [params, setParams] = useSearchParams();
-  const { user } = useAuth();
   const { current } = useOrganisation();
-  const canWrite = usePermission('support:write');
+  const canWrite = usePermission('support.write');
+  const canManageSupportAccess = usePermission('support_access.manage');
   const [creating, setCreating] = useState<{ category: TicketCategory; subject: string } | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
 
@@ -399,7 +398,7 @@ export default function HelpPage() {
           ) : undefined
         }
       />
-      {current && user?.role === 'organisation_admin' && (
+      {current && canManageSupportAccess && (
         <p className="text-sm text-ink-secondary">
           CHENGETA staff cannot see your records or documents unless you grant time-limited access.{' '}
           <Link className="font-medium text-brand-secondary hover:underline" to={`${ROUTES.organisation}?tab=support-access`}>

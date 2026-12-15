@@ -6,7 +6,6 @@ import { requirePermission, tenantOf } from '../context.ts';
 import { writeAudit } from '../audit.ts';
 import { conflict, invalid, notFound } from '../errors.ts';
 import { assertWritable } from '../entitlements.ts';
-import { assertModule } from '../commercial.ts';
 import { findVehicle } from '../tenant.ts';
 import { isoDate, parse, uuid } from '../validation.ts';
 import { CLAIM_FLOW } from '../../../src/domain/claims.ts';
@@ -236,10 +235,9 @@ const historyEntry = (req: Request, from: string | null, to: string, note?: stri
 
 export function operationsRoutes(db: Db): Router {
   const r = Router();
-  // Insurance, tolls and VID are one plan module.
+  // Module entitlements are enforced centrally (routePolicy); changes also need a writable subscription.
   r.use(['/insurance', '/tolls', '/inspections'], async (req, _res, next) => {
     try {
-      await assertModule(db, req.tenant!.orgId, 'compliance_operations');
       if (req.method !== 'GET') await assertWritable(db, req.tenant!.orgId);
       next();
     } catch (e) {
@@ -279,7 +277,7 @@ export function operationsRoutes(db: Db): Router {
   });
 
   const saveDirectory = (kind: 'insurer' | 'broker') => async (req: Request<{ id?: string }>, res: import('express').Response) => {
-    const t = requirePermission(req, 'insurance:write');
+    const t = requirePermission(req, 'insurance.manage');
     const input = parse(kind === 'insurer' ? insurerInput : directoryInput, { ...req.body, id: req.params.id });
     const table = (kind === 'insurer' ? db.insurer : db.broker) as unknown as typeof db.broker;
     const clash = await table.findFirst({ where: { organisationId: t.orgId, name: { equals: input.name, mode: 'insensitive' }, ...(input.id ? { NOT: { id: input.id } } : {}) } });
@@ -319,7 +317,7 @@ export function operationsRoutes(db: Db): Router {
   });
 
   r.post('/insurance/claims', async (req, res) => {
-    const t = requirePermission(req, 'insurance:write');
+    const t = requirePermission(req, 'insurance.manage');
     const input = parse(claimInput, req.body);
     await findVehicle(db, t.orgId, input.vehicleId);
     if (input.driverId && !(await db.driver.findFirst({ where: { id: input.driverId, organisationId: t.orgId } }))) throw notFound('Driver');
@@ -358,7 +356,7 @@ export function operationsRoutes(db: Db): Router {
   });
 
   r.post('/insurance/claims/:id/status', async (req, res) => {
-    const t = requirePermission(req, 'insurance:write');
+    const t = requirePermission(req, 'insurance.manage');
     const input = parse(claimStatusInput, req.body);
     const c = await db.insuranceClaim.findFirst({ where: { id: req.params.id, organisationId: t.orgId } });
     if (!c) throw notFound('Claim');
@@ -407,7 +405,7 @@ export function operationsRoutes(db: Db): Router {
   });
 
   r.post('/tolls/accounts', async (req, res) => {
-    const t = requirePermission(req, 'tolls:write');
+    const t = requirePermission(req, 'tolls.manage');
     const input = parse(accountInput, req.body);
     const clash = await db.tollAccount.findFirst({ where: { organisationId: t.orgId, provider: input.provider, accountReference: { equals: input.accountReference, mode: 'insensitive' } } });
     if (clash) throw conflict('This account is already recorded.');
@@ -458,7 +456,7 @@ export function operationsRoutes(db: Db): Router {
     });
 
   r.post('/tolls/transactions', async (req, res) => {
-    const t = requirePermission(req, 'tolls:write');
+    const t = requirePermission(req, 'tolls.manage');
     const body = parse(txInput, req.body);
     await findAccount(t.orgId, body.accountId);
     const v = validateTollRow(
@@ -479,7 +477,7 @@ export function operationsRoutes(db: Db): Router {
   });
 
   r.post('/tolls/transactions/import', async (req, res) => {
-    const t = requirePermission(req, 'tolls:write');
+    const t = requirePermission(req, 'tolls.manage');
     const body = parse(z.object({ accountId: uuid, csv: z.string().max(2_000_000, 'The file is larger than 2 MB. Split it into smaller files.'), dryRun: z.boolean().default(true) }), req.body);
     await findAccount(t.orgId, body.accountId);
     const { headers, rows } = csvToObjects(body.csv);
@@ -522,7 +520,7 @@ export function operationsRoutes(db: Db): Router {
   });
 
   r.post('/tolls/transactions/reconcile', async (req, res) => {
-    const t = requirePermission(req, 'tolls:write');
+    const t = requirePermission(req, 'tolls.manage');
     const input = parse(reconcileInput, req.body);
     if (input.vehicleId) await findVehicle(db, t.orgId, input.vehicleId).catch(() => {
       throw invalid('Choose a vehicle from the register.');
@@ -561,7 +559,7 @@ export function operationsRoutes(db: Db): Router {
   const viewOne = async (orgId: string, i: InspectionRow) => inspectionView(i, await vehicleLabels(db, orgId));
 
   r.post('/inspections', async (req, res) => {
-    const t = requirePermission(req, 'inspections:write');
+    const t = requirePermission(req, 'inspections.manage');
     const input = parse(bookingInput, req.body);
     await findVehicle(db, t.orgId, input.vehicleId).catch(() => {
       throw invalid('Choose a vehicle from the register.', { vehicleId: ['Choose a vehicle.'] });
@@ -591,7 +589,7 @@ export function operationsRoutes(db: Db): Router {
   });
 
   r.post('/inspections/:id/outcome', async (req, res) => {
-    const t = requirePermission(req, 'inspections:write');
+    const t = requirePermission(req, 'inspections.manage');
     const input = parse(outcomeInput, req.body);
     const i = await findInspection(db, t.orgId, req.params.id);
     if (i.status !== 'scheduled') throw conflict('Only a scheduled inspection can have an outcome recorded.');
@@ -652,7 +650,7 @@ export function operationsRoutes(db: Db): Router {
   });
 
   r.post('/inspections/:id/cancel', async (req, res) => {
-    const t = requirePermission(req, 'inspections:write');
+    const t = requirePermission(req, 'inspections.manage');
     const input = parse(z.object({ status: z.enum(['cancelled', 'missed']), reason: z.string().trim().min(3, 'Give a reason.').max(1000) }), req.body);
     const i = await findInspection(db, t.orgId, req.params.id);
     if (i.status !== 'scheduled') throw conflict('Only a scheduled inspection can be cancelled or marked missed.');
@@ -665,7 +663,7 @@ export function operationsRoutes(db: Db): Router {
   });
 
   r.post('/inspections/:id/actions/:actionId/complete', async (req, res) => {
-    const t = requirePermission(req, 'inspections:write');
+    const t = requirePermission(req, 'inspections.manage');
     const note = parse(z.object({ note: text(1000).default('') }), req.body).note;
     const i = await findInspection(db, t.orgId, req.params.id);
     const defects = i.defects as unknown as CorrectiveAction[];

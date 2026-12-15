@@ -80,7 +80,7 @@ export function supportRoutes(db: Db): Router {
   });
 
   r.post('/support/tickets', async (req, res) => {
-    const t = requirePermission(req, 'support:write');
+    const t = requirePermission(req, 'support.write');
     if (t.support) throw forbidden('Support access is read-only.');
     const body = parse(newTicket, req.body);
     const files = await checkAttachments(db, t.orgId, body.attachments);
@@ -96,7 +96,7 @@ export function supportRoutes(db: Db): Router {
   });
 
   r.post('/support/tickets/:id/comments', async (req, res) => {
-    const t = requirePermission(req, 'support:write');
+    const t = requirePermission(req, 'support.write');
     if (t.support) throw forbidden('Support access is read-only.');
     const body = parse(z.object({ text: z.string().trim().min(1, 'Write a reply.').max(5000), attachments }), req.body);
     const tk = await findOwn(t.orgId, req.params.id);
@@ -114,7 +114,7 @@ export function supportRoutes(db: Db): Router {
   });
 
   r.post('/support/tickets/:id/close', async (req, res) => {
-    const t = requirePermission(req, 'support:write');
+    const t = requirePermission(req, 'support.write');
     if (t.support) throw forbidden('Support access is read-only.');
     const tk = await findOwn(t.orgId, req.params.id);
     if (tk.status === 'closed') throw conflict('This ticket is already closed.');
@@ -128,7 +128,7 @@ export function supportRoutes(db: Db): Router {
 
   /** A resolved ticket can be reopened within the reopen window; a closed ticket cannot. */
   r.post('/support/tickets/:id/reopen', async (req, res) => {
-    const t = requirePermission(req, 'support:write');
+    const t = requirePermission(req, 'support.write');
     if (t.support) throw forbidden('Support access is read-only.');
     const { reason } = parse(z.object({ reason: z.string().trim().min(5, 'Say why the issue is not resolved.').max(2000) }), req.body);
     const tk = await findOwn(t.orgId, req.params.id);
@@ -144,8 +144,8 @@ export function supportRoutes(db: Db): Router {
 
   // ---------- Access requests from CHENGETA, decided by the organisation administrator ----------
   const onlyAdmin = (req: Parameters<typeof tenantOf>[0]) => {
-    const t = requirePermission(req, 'users:manage');
-    if (t.role !== 'organisation_admin' || t.support) throw forbidden('Only an organisation administrator can manage support access.');
+    const t = requirePermission(req, 'support_access.manage');
+    if (t.support) throw forbidden('Only an organisation administrator can manage support access.');
     return t;
   };
 

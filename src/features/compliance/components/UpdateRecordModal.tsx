@@ -58,7 +58,7 @@ export function UpdateRecordModal({ target, subjectLabel, onClose }: UpdateRecor
   const record = target?.record ?? null;
   const isNew = !!target && !target.record;
   const category = target ? (target.record ? target.record.category : target.category) : null;
-  const canVerify = usePermission('compliance:verify');
+  const canVerify = usePermission('compliance.verify');
   const mutation = useUpdateRecord();
   const create = useCreateRecord();
   const uploads = useDocumentUploads();

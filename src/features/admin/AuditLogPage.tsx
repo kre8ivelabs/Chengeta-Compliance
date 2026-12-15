@@ -98,8 +98,8 @@ const ACTION_LABEL: Record<AuditAction, string> = {
 const SUPPORT_ACTIONS = new Set<AuditAction>(['support_access_granted', 'support_access_requested', 'support_access_revoked', 'support_access_used']);
 
 export default function AuditLogPage() {
-  const canRead = usePermission('audit:read');
-  const canExport = usePermission('reports:export');
+  const canRead = usePermission('audit.read');
+  const canExport = usePermission('reports.export');
   const [search, setSearch] = useState('');
   const [entity, setEntity] = useState('');
   const [action, setAction] = useState('');

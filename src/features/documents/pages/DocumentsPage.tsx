@@ -133,9 +133,9 @@ export default function DocumentsPage() {
   const vehicles = useVehicles();
   const drivers = useDrivers();
   const download = useDocumentDownload();
-  const canVerify = usePermission('compliance:verify');
-  const canDelete = usePermission('documents:delete');
-  const canUpload = usePermission('documents:upload');
+  const canVerify = usePermission('documents.verify');
+  const canDelete = usePermission('documents.delete');
+  const canUpload = usePermission('documents.upload');
   const { notify } = useToast();
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('');

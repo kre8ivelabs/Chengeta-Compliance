@@ -27,7 +27,7 @@ interface DocumentsPanelProps {
 }
 
 export function DocumentsPanel({ documents, isLoading, error, onRetry, subjectLabel, vehicleId, driverId, categories }: DocumentsPanelProps) {
-  const canUpload = usePermission('documents:upload');
+  const canUpload = usePermission('documents.upload');
   const [open, setOpen] = useState(false);
   const download = useDocumentDownload();
   const { notify } = useToast();

@@ -94,6 +94,7 @@ Each step is committed and pushed separately with its tests.
 | WS13 fleet compliance check | Done: shared engine, server, history, CSV export, web page, tests, API-mode browser run | `ab64b57` |
 | WS14 traffic notices | Superseded by the traffic fines and PayMyFines brief | |
 | Traffic fines and PayMyFines handoff | Done: notices, dashboard, official-portal handoff, receipts (maker-checker), disputes, alerts, provider record; server, tests, API-mode browser run. PayMyFines remains Not connected | see git log |
+| Central module entitlements and RBAC | Done, not yet committed: 30-module catalogue, entitlement service and lifecycle policy, dotted permissions with custom roles, backend enforcement on every organisation route, access audit, customer and platform administration screens; see `docs/RBAC-ENTITLEMENTS.md` | pending approval |
 | WS15 intelligence | Not started | |
 | WS16 integration gateway | Not started; `liveCategories()` returns none until it lands | |
 | WS17 hardening | Not started | |

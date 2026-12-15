@@ -90,7 +90,7 @@ function Lines({ lines }: { lines: QuotationLine[] }) {
 
 export function QuotationsTab({ draft, onDraftUsed, onOpenRequests }: { draft: QuoteDraft | null; onDraftUsed: () => void; onOpenRequests: () => void }) {
   const quotations = useQuotations();
-  const canManage = usePermission('payments:manage');
+  const canManage = usePermission('payments.initiate');
   const [building, setBuilding] = useState<{ draft: QuoteDraft | null; revise: Quotation | null } | null>(null);
   const [viewing, setViewing] = useState<Quotation | null>(null);
 
@@ -311,8 +311,8 @@ function BuilderModal({ draft, revise, onClose, onCreated }: { draft: QuoteDraft
 
 function QuotationModal({ q, onClose, onRevise, onOpenRequests }: { q: Quotation; onClose: () => void; onRevise: () => void; onOpenRequests: () => void }) {
   const { current } = useOrganisation();
-  const canManage = usePermission('payments:manage');
-  const canApprove = usePermission('payments:approve');
+  const canManage = usePermission('payments.initiate');
+  const canApprove = usePermission('payments.verify');
   const issue = useIssueQuotation();
   const decide = useDecideQuotation();
   const convert = useConvertQuotation();

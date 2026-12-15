@@ -43,7 +43,7 @@ export default function VehicleProfilePage() {
   const records = useVehicleRecords(vehicleId);
   const documents = useVehicleDocuments(vehicleId);
   const activity = useVehicleActivity(vehicleId);
-  const canWrite = usePermission('vehicles:write');
+  const canWrite = usePermission('vehicles.update');
   const [tab, setTab] = useTabParam(TABS, 'overview');
   const [editOpen, setEditOpen] = useState(false);
   const [driverOpen, setDriverOpen] = useState(false);

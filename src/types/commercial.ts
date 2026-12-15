@@ -1,3 +1,4 @@
+import type { ModuleId } from '../domain/modules';
 import type { Currency } from './compliance';
 import type { OrganisationRole } from './auth';
 import type { IntegrationStatus } from './integrations';
@@ -7,19 +8,8 @@ import type { FleetSize, Organisation } from './organisation';
 
 // ---------------- Plans and entitlements ----------------
 
-/** Product modules a plan can include. Pages and API routes check these. */
-export type ModuleKey =
-  | 'compliance_register'
-  | 'documents'
-  | 'renewals'
-  | 'compliance_operations'
-  | 'traffic_fines'
-  | 'workflows'
-  | 'finance'
-  | 'reports'
-  | 'intelligence'
-  | 'integrations'
-  | 'api_access';
+/** Product modules (src/domain/modules.ts). Pages, API routes, plans and the audit trail use these ids. */
+export type ModuleKey = ModuleId;
 
 export type PlanCode = 'starter' | 'professional' | 'business' | 'enterprise';
 export type BillingPeriod = 'monthly' | 'annual';

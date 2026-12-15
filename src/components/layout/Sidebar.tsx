@@ -13,7 +13,7 @@ import { DropdownMenu } from '@/components/ui/DropdownMenu';
 import { OrganisationSwitcher } from '@/components/navigation/OrganisationSwitcher';
 import { cn } from '@/utils/cn';
 import { useOrganisation } from '@/app/contexts/OrganisationContext';
-import { usePlanModules } from '@/app/ModuleGate';
+import { useNavAccess } from '@/app/ModuleGate';
 
 interface SidebarProps {
   /** Rendered inside the mobile drawer: always expanded, shows a close button. */
@@ -41,12 +41,13 @@ export function Sidebar({ variant = 'desktop' }: SidebarProps) {
   const fullName = user ? `${user.firstName} ${user.lastName}` : '';
 
   const { current } = useOrganisation();
-  const modules = usePlanModules();
+  const canOpen = useNavAccess();
   // Platform staff without a customer grant see only the platform pages and help.
+  // Members see only the modules their plan, the subscription state and their permissions allow.
   const visible = (i: (typeof NAVIGATION)[number]['items'][number]) =>
-    i.platformOnly ? isPlatformAdmin : current ? true : i.id === 'help';
+    i.platformOnly ? isPlatformAdmin : current ? canOpen(i) !== 'hidden' : i.id === 'help';
   const groups = NAVIGATION.map((g) => ({ ...g, items: g.items.filter(visible) })).filter((g) => g.items.length > 0);
-  const locked = (i: (typeof NAVIGATION)[number]['items'][number]) => !!(i.module && modules && !modules.includes(i.module));
+  const locked = (i: (typeof NAVIGATION)[number]['items'][number]) => canOpen(i) === 'read_only';
 
   return (
     <aside
@@ -155,7 +156,7 @@ export function Sidebar({ variant = 'desktop' }: SidebarProps) {
                             <span className="flex min-w-0 items-center gap-2 pr-3">
                               <span className="truncate">{item.label}</span>
                               {locked(item) && (
-                                <Lock className="ml-auto h-3.5 w-3.5 shrink-0 text-white/60" aria-label="Not in your plan" />
+                                <Lock className="ml-auto h-3.5 w-3.5 shrink-0 text-white/60" aria-label="Read-only" />
                               )}
                               {badge ? (
                                 <span

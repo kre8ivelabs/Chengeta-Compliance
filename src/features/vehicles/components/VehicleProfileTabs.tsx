@@ -32,7 +32,7 @@ interface TabProps {
 }
 
 export function OverviewTab({ vehicle, records, evaluation, onUpdate, activity, onChangeDriver }: TabProps & { activity?: AuditEvent[]; onChangeDriver: () => void }) {
-  const canAssign = usePermission('drivers:assign');
+  const canAssign = usePermission('drivers.assign');
   const current = useMemo(() => (records ?? []).filter((r) => r.current), [records]);
   const outstanding = useMemo(() => outstandingRequirements(evaluation, current), [evaluation, current]);
   return (

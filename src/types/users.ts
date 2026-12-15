@@ -7,6 +7,8 @@ export interface OrganisationMember {
   name: string;
   email: string;
   role: OrganisationRole;
+  /** When set, the member's permissions come from this custom role instead of `role`. */
+  customRole?: { id: string; name: string } | null;
   status: 'active' | 'invited' | 'deactivated';
   department?: string;
   invitedAt: string;
