@@ -91,8 +91,9 @@ Each step is committed and pushed separately with its tests.
 | Step | Status | Commit |
 |---|---|---|
 | WS12 insurance, tolls, VID, alerts, notifications, document lifecycle | Done: server, tests, API-mode browser run | `fdf7b33` |
-| WS13 fleet compliance check | Done: shared engine, server, history, CSV export, web page, tests, API-mode browser run | see git log |
-| WS14 traffic notices | Superseded by the traffic fines and PayMyFines brief (next) | |
+| WS13 fleet compliance check | Done: shared engine, server, history, CSV export, web page, tests, API-mode browser run | `ab64b57` |
+| WS14 traffic notices | Superseded by the traffic fines and PayMyFines brief | |
+| Traffic fines and PayMyFines handoff | Done: notices, dashboard, official-portal handoff, receipts (maker-checker), disputes, alerts, provider record; server, tests, API-mode browser run. PayMyFines remains Not connected | see git log |
 | WS15 intelligence | Not started | |
 | WS16 integration gateway | Not started; `liveCategories()` returns none until it lands | |
 | WS17 hardening | Not started | |

@@ -23,6 +23,7 @@ export const MODULE_LABEL: Record<ModuleKey, string> = {
   documents: 'Document Centre',
   renewals: 'Renewals, alerts and reminders',
   compliance_operations: 'ZINARA, insurance, tolls, VID and permits',
+  traffic_fines: 'Traffic fines and enforcement (monitoring and official-portal payment handoff)',
   workflows: 'Renewal workflows',
   finance: 'Finance analytics and reconciliation',
   reports: 'Reports and exports',
@@ -34,7 +35,7 @@ export const MODULE_LABEL: Record<ModuleKey, string> = {
 export const ALL_MODULES = Object.keys(MODULE_LABEL) as ModuleKey[];
 
 const STARTER: ModuleKey[] = ['compliance_register', 'documents', 'renewals', 'compliance_operations'];
-const PROFESSIONAL: ModuleKey[] = [...STARTER, 'workflows', 'reports'];
+const PROFESSIONAL: ModuleKey[] = [...STARTER, 'traffic_fines', 'workflows', 'reports'];
 const BUSINESS: ModuleKey[] = [...PROFESSIONAL, 'finance', 'intelligence', 'integrations'];
 const ENTERPRISE: ModuleKey[] = [...BUSINESS, 'api_access'];
 

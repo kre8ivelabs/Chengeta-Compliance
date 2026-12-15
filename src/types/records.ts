@@ -165,7 +165,10 @@ export type AuditAction =
   | 'approved'
   | 'payment_initiated'
   | 'payment_confirmed'
-  | 'refund_requested';
+  | 'refund_requested'
+  | 'cancelled'
+  | 'receipt_recorded'
+  | 'disputed';
 
 export type AuditEntity =
   | 'vehicle'
@@ -190,7 +193,8 @@ export type AuditEntity =
   | 'obligation'
   | 'quotation'
   | 'payment'
-  | 'refund';
+  | 'refund'
+  | 'fine';
 
 export interface AuditEvent {
   id: string;

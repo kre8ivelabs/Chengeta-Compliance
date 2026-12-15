@@ -1,3 +1,4 @@
+import { withDefaultRules } from '../../src/domain/alerts.ts';
 import type { Db } from './db.ts';
 import type { ComplianceRecord as RecordRow, Driver as DriverRow, Vehicle as VehicleRow } from '../generated/client.ts';
 import { evaluate, type Evaluation } from '../../src/domain/compliance/evaluate.ts';
@@ -17,7 +18,10 @@ import type { SubjectEvaluation } from '../../src/types/fleet.ts';
 
 export async function loadSettings(db: Db, orgId: string): Promise<OrganisationSettings> {
   const row = await db.organisationSettings.findUnique({ where: { organisationId: orgId } });
-  if (row) return row.data as unknown as OrganisationSettings;
+  if (row) {
+    const stored = row.data as unknown as OrganisationSettings;
+    return { ...stored, automationRules: withDefaultRules(stored.automationRules ?? []) };
+  }
   const org = await db.organisation.findUniqueOrThrow({ where: { id: orgId } });
   const settings = createDefaultSettings({
     legalName: org.name,

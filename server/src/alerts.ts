@@ -1,13 +1,14 @@
 import type { Db } from './db.ts';
 import type { Alert as AlertRow, Prisma } from '../generated/client.ts';
 import { reconcileAlerts, type Alert, type NotificationChannel } from '../../src/domain/alerts.ts';
-import { buildAlertCandidates, type CandidateInspection, type CandidateRecord, type CandidateUnmatched } from '../../src/domain/alertCandidates.ts';
+import { buildAlertCandidates, type CandidateFine, type CandidateInspection, type CandidateRecord, type CandidateUnmatched } from '../../src/domain/alertCandidates.ts';
 import { evaluate } from '../../src/domain/compliance/evaluate.ts';
 import { driverRequirementLevels, vehicleRequirementLevels } from '../../src/domain/compliance/policy.ts';
 import { COMPLIANCE_CATEGORY_LABEL } from '../../src/domain/labels.ts';
 import type { ComplianceCategory, RequirementLevel, VehicleType } from '../../src/types/compliance.ts';
 import type { CorrectiveAction, NotificationDeliveryStatus } from '../../src/types/operations.ts';
 import { loadSettings, withDocumentCounts } from './evaluation.ts';
+import { hasModule } from './commercial.ts';
 import type { ReminderStage } from '../../src/domain/compliance/status.ts';
 
 /**
@@ -81,6 +82,10 @@ export async function syncAlerts(db: Db, orgId: string, providers: ChannelProvid
     db.tollTransaction.groupBy({ by: ['accountId'], where: { organisationId: orgId, reconciliation: 'unmatched' }, _count: { _all: true }, _min: { date: true } }),
     db.membership.findMany({ where: { organisationId: orgId, status: 'active' }, include: { user: true }, orderBy: { createdAt: 'asc' } }),
   ]);
+  // Fines raise alerts only when the plan includes Traffic Fines.
+  const fineRows = (await hasModule(db, orgId, 'traffic_fines'))
+    ? await db.fineNotice.findMany({ where: { organisationId: orgId, paymentStatus: { notIn: ['paid', 'cancelled'] }, disputeStatus: { notIn: ['open', 'under_review', 'upheld'] } } })
+    : [];
   const records = (await withDocumentCounts(db, orgId, recordRows)).map((r) => ({
     id: r.id,
     category: r.category as ComplianceCategory,
@@ -132,7 +137,8 @@ export async function syncAlerts(db: Db, orgId: string, providers: ChannelProvid
     });
   const um = new Map(unmatched.map((u) => [u.accountId, u]));
   const unmatchedCandidates: CandidateUnmatched[] = accounts.map((a) => ({ accountId: a.id, accountLabel: a.label, count: um.get(a.id)?._count._all ?? 0, oldestDate: um.get(a.id)?._min.date ?? now.toISOString().slice(0, 10) }));
-  const candidates = buildAlertCandidates({ subjects, failedInspections, unmatched: unmatchedCandidates }, settings.policy, now, labelOf);
+  const fines: CandidateFine[] = fineRows.map((f) => ({ id: f.id, noticeReference: f.noticeReference, vehicleId: f.vehicleId, driverId: f.driverId, vehicleLabel: (f.vehicleId && vlabel.get(f.vehicleId)) || f.registration, noticeDate: f.noticeDate, verified: f.verification === 'verified' }));
+  const candidates = buildAlertCandidates({ subjects, failedInspections, unmatched: unmatchedCandidates, fines }, settings.policy, now, labelOf);
 
   await db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'alerts:' + orgId}))`;

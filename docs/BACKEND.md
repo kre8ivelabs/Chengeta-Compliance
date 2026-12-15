@@ -188,6 +188,24 @@ Implemented on the server, and covered by integration tests:
   an external source was consulted. "Live" requires an integration in
   state Live (`server/src/integrationStatus.ts`); none is Live, so no result
   claims a government or provider system was consulted.
+- Traffic fines (module `traffic_fines`): `GET /fines/summary`,
+  `GET /fines/notices` (filters `q`, `paymentStatus`, `verification`,
+  `disputeStatus`, `vehicleId`), `GET /fines/notices/:id`, `POST /fines/notices`,
+  `POST /fines/notices/import` (dry run first), `PATCH /fines/notices/:id`
+  (resets verification), `POST /fines/notices/:id/verify`,
+  `POST /fines/notices/:id/cancel`, `POST /fines/notices/:id/payments`
+  (official-portal handoff; `Idempotency-Key` header required, a replay
+  returns the same attempt, a second key while one is open is refused),
+  `POST /fines/attempts/:id/status`, `POST /fines/notices/:id/receipts`,
+  `POST /fines/receipts/:id/verification` (maker-checker: the recorder cannot
+  verify), `POST /fines/notices/:id/disputes`, `POST /fines/disputes/:id/status`,
+  `GET /fines/payments`, `GET /fines/export.csv` (audited),
+  `GET /fines/providers`, `PUT /fines/providers/:code/connection`,
+  `POST /fines/providers/:code/health`. A notice is Paid only when an
+  official receipt is verified by a second person; CHENGETA holds no funds.
+  PayMyFines is Not connected and has no API: see
+  [PAYMYFINES_ASSESSMENT.md](PAYMYFINES_ASSESSMENT.md). Open notices raise an
+  `outstanding_fine` alert with escalation, only for plans with the module.
 - Health checks.
 
 Not yet available on the server. These answer
@@ -226,6 +244,7 @@ rules.
 | `platform.test.ts` | Ticket isolation by organisation; the full support workflow with internal notes never shown to customers, reopening and its window; support access none by default, read-only under a grant, gone after expiry; customers kept out of `/platform`; each staff role's permissions; suspension with a reason makes the organisation read-only; organisation metadata without customer records; module entitlements enforced by the API; staff account management; cross-tenant attempts by header, id and query. |
 | `operations.test.ts` | Insurance directory per organisation; claims only under a policy held for the vehicle and only along the claim flow; toll accounts never connected and without balances; duplicate transaction references refused, dry-run imports change nothing, replayed files import nothing; reconciliation needs a vehicle or a note; a VID pass creates a roadworthiness record that is still pending verification; failures need defects; alert reconciliation is idempotent and isolated; resolution needs a note; no email/SMS/WhatsApp attempt is ever logged as delivered; plan modules enforced. |
 | `fleetCheck.test.ts` | Eligible vehicles only; every source Not connected and never Live; pending, manually recorded and missing requirements labelled as such with last-checked dates; history and audit per organisation; CSV export neutralises formulas and needs the export permission; auditors cannot run checks; a concurrent second run is refused. |
+| `fines.test.ts` | Notices recorded unverified and matched to vehicles; duplicate references refused; CSV import dry run; summary per currency; export audited; payment refused while unverified or disputed; Idempotency-Key replay returns the same attempt and a second key is refused; opening the portal or "awaiting receipt" never marks Paid; failed attempts need a note; the receipt recorder cannot verify it and only a second person makes the notice Paid; duplicate receipt numbers and future dates refused; mismatched amounts need a reason; upheld disputes need an official reference and cancel the notice; PayMyFines Not connected with health unavailable; credentials encrypted, never returned, and refused without `PROVIDER_SECRET_KEY`; no email, SMS or WhatsApp logged as delivered; cross-organisation access 404; outstanding-fine alerts only with the module; plans without the module get 403. |
 | `payments.test.ts` | Unverified amounts never payable; recorder cannot verify; one request per beneficiary and currency; no double requesting; maker-checker above the limit; auditor cannot approve; `Idempotency-Key` required, replayed, and safe under concurrent duplicates; nothing paid without a signed notification; forged and stale signatures rejected and logged; replays ignored; partial, failed and retried payments; unbuilt providers refused; direct payments need a second person; refunds need a different approver and reopen obligations; ledger append-only and USD/ZWG only at the database level; tenant isolation; audit entries; only staff change providers; live mode refused without evidence; simulator refused in production. |
 
 ## Payments
@@ -357,6 +376,7 @@ version.
 | `INVITATION_TTL_DAYS` | 7 | Invitation link lifetime. |
 | `VERIFICATION_TTL_HOURS` | 48 | Email verification link lifetime. |
 | `EMAIL_LINKS_IN_RESPONSE` | false | Development and test only; refused in staging and production. |
+| `PROVIDER_SECRET_KEY` | unset | 32 bytes, base64. Encrypts provider credentials (AES-256-GCM). Without it, credentials cannot be stored (503). Keep it in the secret manager, never in the web build. |
 
 ### First staff account
 

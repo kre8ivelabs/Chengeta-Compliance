@@ -41,6 +41,12 @@ const schema = z.object({
    */
   EMAIL_LINKS_IN_RESPONSE: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
 
+  /**
+   * Key (base64, 32 bytes) that encrypts integration credentials stored in the
+   * database (AES-256-GCM). Without it, no provider credential can be saved.
+   */
+  PROVIDER_SECRET_KEY: z.string().optional(),
+
   // ---- Payments. Merchant credentials exist only here, never in the database or the web app. ----
   /** Enables the built-in payment simulator. Refused in production. */
   PAYMENT_SIMULATOR_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
@@ -75,6 +81,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
   if (isSecureEnv(env) && env.EMAIL_LINKS_IN_RESPONSE) throw new Error('EMAIL_LINKS_IN_RESPONSE must be false in staging and production: links must reach only the account owner.');
   if (env.NODE_ENV === 'production' && env.PAYMENT_SIMULATOR_ENABLED) throw new Error('PAYMENT_SIMULATOR_ENABLED must be false in production: the simulator moves no money.');
   if (env.PAYMENT_SIMULATOR_ENABLED && (env.PAYMENT_SIMULATOR_WEBHOOK_SECRET ?? '').length < 32) throw new Error('PAYMENT_SIMULATOR_WEBHOOK_SECRET must be at least 32 characters when the simulator is enabled.');
+  if (env.PROVIDER_SECRET_KEY && Buffer.from(env.PROVIDER_SECRET_KEY, 'base64').length !== 32) throw new Error('PROVIDER_SECRET_KEY must be 32 bytes, base64-encoded.');
   return env;
 }
 

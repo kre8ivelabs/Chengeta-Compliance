@@ -19,6 +19,7 @@ const PRIORITY_RANK: Record<AlertPriority, number> = { critical: 0, high: 1, med
 
 function linkFor(a: Alert): string | null {
   if (a.kind === 'unmatched_transaction') return `${ROUTES.tolls}?tab=reconciliation`;
+  if (a.kind === 'outstanding_fine') return `${ROUTES.trafficFines}?notice=${a.sourceId.replace(/^fine:/, '')}`;
   if (a.kind === 'failed_inspection') return `${ROUTES.inspections}?tab=actions`;
   if (a.vehicleId) return `${ROUTES.complianceProfiles}/${a.vehicleId}${a.kind === 'missing_requirement' ? '' : `?record=${a.sourceId}`}`;
   if (a.driverId) return `${ROUTES.drivers}/${a.driverId}?tab=licences`;
@@ -231,7 +232,7 @@ export function alertRoutes(db: Db, providers: () => ChannelProviders): Router {
     const data: NotificationLogEntry[] = rows.map((n) => ({
       id: n.id,
       organisationId: n.organisationId,
-      alertId: n.alertId,
+      alertId: n.alertId ?? n.subjectId ?? '',
       alertTitle: n.alertTitle,
       channel: n.channel as NotificationLogEntry['channel'],
       recipient: n.recipient,
@@ -249,9 +250,9 @@ export function alertRoutes(db: Db, providers: () => ChannelProviders): Router {
     const t = tenantOf(req);
     await syncAlerts(db, t.orgId, providers());
     const rows = await db.notificationAttempt.findMany({ where: mine(t.orgId, t.auth.userId), orderBy: { at: 'desc' }, take: 200 });
-    const alerts = new Map((await db.alert.findMany({ where: { organisationId: t.orgId, id: { in: rows.map((n) => n.alertId) } } })).map((a) => [a.id, alertFromRow(a)]));
+    const alerts = new Map((await db.alert.findMany({ where: { organisationId: t.orgId, id: { in: rows.flatMap((n) => (n.alertId ? [n.alertId] : [])) } } })).map((a) => [a.id, alertFromRow(a)]));
     const data: AppNotification[] = rows.map((n) => {
-      const a = alerts.get(n.alertId);
+      const a = n.alertId ? alerts.get(n.alertId) : undefined;
       const category: AppNotification['category'] =
         a?.kind === 'renewal_due' ? 'renewal' : a?.kind === 'failed_inspection' ? 'inspection' : a?.category === 'insurance' ? 'insurance' : a?.category === 'permit' ? 'permit' : a?.kind?.includes('document') ? 'document' : 'compliance';
       return {

@@ -16,6 +16,7 @@ export const ROUTES = {
   zinara: '/compliance/zinara',
   insurance: '/compliance/insurance',
   tolls: '/compliance/tolls',
+  trafficFines: '/compliance/traffic-fines',
   inspections: '/compliance/inspections',
   permits: '/compliance/permits',
   renewals: '/compliance/renewals',

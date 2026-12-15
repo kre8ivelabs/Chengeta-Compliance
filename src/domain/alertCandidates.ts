@@ -38,6 +38,17 @@ export interface CandidateUnmatched {
   oldestDate: string;
 }
 
+/** A traffic notice that is neither paid, cancelled nor under an active dispute. */
+export interface CandidateFine {
+  id: string;
+  noticeReference: string;
+  vehicleId: string | null;
+  driverId: string | null;
+  vehicleLabel: string;
+  noticeDate: string;
+  verified: boolean;
+}
+
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 
 export function buildAlertCandidates(
@@ -45,6 +56,7 @@ export function buildAlertCandidates(
     subjects: CandidateSubject[];
     failedInspections: CandidateInspection[];
     unmatched: CandidateUnmatched[];
+    fines?: CandidateFine[];
   },
   policy: CompliancePolicy,
   today: Date,
@@ -129,6 +141,22 @@ export function buildAlertCandidates(
       detail: 'Match each transaction to a vehicle, or mark it disputed or excluded.',
       stage: null,
       dueDate: u.oldestDate,
+    });
+  }
+
+  for (const f of input.fines ?? []) {
+    out.push({
+      kind: 'outstanding_fine',
+      sourceId: `fine:${f.id}`,
+      category: null,
+      vehicleId: f.vehicleId,
+      driverId: f.driverId,
+      title: `Traffic notice ${f.noticeReference} outstanding for ${f.vehicleLabel}`,
+      detail: f.verified
+        ? 'Pay it through the official portal and record the official receipt, or open a dispute.'
+        : 'Check the notice against the official record before paying or disputing it.',
+      stage: null,
+      dueDate: f.noticeDate,
     });
   }
   return out;

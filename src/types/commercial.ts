@@ -13,6 +13,7 @@ export type ModuleKey =
   | 'documents'
   | 'renewals'
   | 'compliance_operations'
+  | 'traffic_fines'
   | 'workflows'
   | 'finance'
   | 'reports'

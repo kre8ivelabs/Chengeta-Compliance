@@ -46,6 +46,7 @@ const ENTITY_LABEL: Record<AuditEntity, string> = {
   quotation: 'Quotation',
   payment: 'Payment',
   refund: 'Refund',
+  fine: 'Traffic notice',
 };
 
 const ACTION_LABEL: Record<AuditAction, string> = {
@@ -89,6 +90,9 @@ const ACTION_LABEL: Record<AuditAction, string> = {
   payment_initiated: 'Payment started',
   payment_confirmed: 'Payment confirmed',
   refund_requested: 'Refund requested',
+  cancelled: 'Cancelled',
+  receipt_recorded: 'Receipt recorded',
+  disputed: 'Disputed',
 };
 
 const SUPPORT_ACTIONS = new Set<AuditAction>(['support_access_granted', 'support_access_requested', 'support_access_revoked', 'support_access_used']);

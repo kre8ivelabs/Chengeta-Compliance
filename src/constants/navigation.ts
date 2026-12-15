@@ -23,8 +23,7 @@ import {
   ShieldCheck,
   UserCog,
   Wallet,
-  Wrench,
-} from 'lucide-react';
+  Wrench, Ticket } from 'lucide-react';
 import { ROUTES } from './routes';
 import type { ModuleKey } from '@/types/commercial';
 
@@ -142,6 +141,16 @@ export const NAVIGATION: NavGroup[] = [
         icon: Route,
         description: 'Toll account and card records, transactions, statements and reconciliation.',
         phase: 4,
+      },
+      {
+        id: 'traffic-fines',
+        module: 'traffic_fines',
+        label: 'Traffic Fines',
+        shortLabel: 'Fines',
+        path: ROUTES.trafficFines,
+        icon: Ticket,
+        description: 'Traffic notices by vehicle and driver, disputes, and payment on the official ZRP portal.',
+        phase: 7,
       },
       {
         id: 'inspections',

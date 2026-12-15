@@ -21,6 +21,7 @@ export const ALERT_KIND_LABEL: Record<AlertKind, string> = {
   failed_inspection: 'Failed inspection',
   outstanding_payment: 'Outstanding payment',
   unmatched_transaction: 'Unmatched transactions',
+  outstanding_fine: 'Outstanding traffic fine',
 };
 
 export const ALERT_STATUS_LABEL: Record<AlertStatus, string> = { open: 'Open', acknowledged: 'Acknowledged', in_progress: 'In progress', resolved: 'Resolved' };

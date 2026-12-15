@@ -30,6 +30,7 @@ const PermitsPage = lazy(() => import('@/features/operations/pages/PermitsPage')
 const RenewalsPage = lazy(() => import('@/features/operations/pages/RenewalsPage'));
 const InsurancePage = lazy(() => import('@/features/operations/pages/InsurancePage'));
 const TollsPage = lazy(() => import('@/features/operations/pages/TollsPage'));
+const TrafficFinesPage = lazy(() => import('@/features/fines/pages/TrafficFinesPage'));
 const InspectionsPage = lazy(() => import('@/features/operations/pages/InspectionsPage'));
 const IntegrationsPage = lazy(() => import('@/features/integrations/IntegrationsPage'));
 const IntelligencePage = lazy(() => import('@/features/intelligence/IntelligencePage'));
@@ -66,6 +67,7 @@ const DELIVERED = new Set<string>([
   ROUTES.renewals,
   ROUTES.insurance,
   ROUTES.tolls,
+  ROUTES.trafficFines,
   ROUTES.inspections,
   ROUTES.documents,
   ROUTES.integrations,
@@ -125,6 +127,7 @@ export const router = createBrowserRouter([
               { path: ROUTES.renewals, element: <RenewalsPage /> },
               { path: ROUTES.insurance, element: <InsurancePage /> },
               { path: ROUTES.tolls, element: <TollsPage /> },
+              { path: ROUTES.trafficFines, element: <TrafficFinesPage /> },
               { path: ROUTES.inspections, element: <InspectionsPage /> },
               { path: ROUTES.documents, element: <DocumentsPage /> },
               { path: ROUTES.integrations, element: <IntegrationsPage /> },

@@ -1,5 +1,6 @@
 import { operationsRoutes } from './routes/operations.ts';
 import { fleetCheckRoutes } from './routes/fleetCheck.ts';
+import { fineRoutes } from './routes/fines.ts';
 import { alertRoutes } from './routes/alerts.ts';
 import { channelProviders } from './email.ts';
 import express, { type NextFunction, type Request, type Response } from 'express';
@@ -103,6 +104,7 @@ export function createApp({ db, env, storage = localStorage(env.STORAGE_DIR), lo
   api.use(paymentRoutes(db, env, adapters));
   api.use(operationsRoutes(db));
   api.use(fleetCheckRoutes(db));
+  api.use(fineRoutes(db, env));
   api.use(alertRoutes(db, () => channelProviders(env)));
   api.use(notPortedRoutes());
   api.use((_req, _res, next) => next(new HttpError(404, 'not_found', 'This endpoint does not exist.')));

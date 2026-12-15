@@ -60,6 +60,8 @@ model Organisation {
   alerts               Alert[]
   notificationAttempts NotificationAttempt[]
   complianceChecks     ComplianceCheck[]
+  fineNotices          FineNotice[]
+  fineConnections      FineProviderConnection[]
 }
 
 model User {
@@ -963,7 +965,10 @@ model Alert {
 model NotificationAttempt {
   id             String       @id @default(uuid())
   organisationId String
-  alertId        String
+  /// The alert this attempt is about; null for event notifications (fines).
+  alertId        String?
+  subjectType    String       @default("alert")
+  subjectId      String?
   alertTitle     String
   channel        String
   recipient      String
@@ -1026,4 +1031,151 @@ model ComplianceCheckVehicle {
 
   @@index([checkId])
   @@index([organisationId, vehicleId])
+}
+
+// ---------------------------------------------------------------------------
+// Traffic fines and enforcement (monitoring, official-link handoff, verified
+// receipts). CHENGETA never collects or holds fine money. See
+// docs/PAYMYFINES_ASSESSMENT.md.
+// ---------------------------------------------------------------------------
+
+/// Catalogue of fine providers and what has been verified about their integration options.
+model FineProvider {
+  code         String                   @id
+  name         String
+  officialUrl  String
+  /// True only when official, documented third-party API access has been confirmed.
+  apiAvailable Boolean                  @default(false)
+  assessment   String
+  assessedAt   DateTime
+  connections  FineProviderConnection[]
+}
+
+/// An organisation's connection to a provider. Never "live" without authorised, tested access.
+model FineProviderConnection {
+  id                   String       @id @default(uuid())
+  organisationId       String
+  providerCode         String
+  /// not_connected | under_review | agreement_signed | sandbox | testing | approved | live | suspended
+  status               String       @default("not_connected")
+  /// AES-256-GCM ciphertext of the provider credentials. Never returned to clients or logged.
+  credentialCiphertext String?
+  credentialHint       String?
+  evidence             String?
+  lastHealthAt         DateTime?
+  lastHealthStatus     String?
+  lastError            String?
+  history              Json         @default("[]")
+  updatedAt            DateTime     @updatedAt
+  organisation         Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  provider             FineProvider @relation(fields: [providerCode], references: [code], onDelete: Restrict)
+
+  @@unique([organisationId, providerCode])
+}
+
+model FineNotice {
+  id                 String               @id @default(uuid())
+  organisationId     String
+  noticeReference    String
+  referenceKey       String
+  vehicleId          String?
+  registration       String
+  /// Set only when the driver at the time was confirmed from verified information.
+  driverId           String?
+  driverVerifiedBy   String?
+  offenceDescription String
+  offenceCode        String?
+  offenceDate        String
+  noticeDate         String
+  location           String?
+  amountMinor        Int?
+  currency           String?
+  amountVerified     Boolean              @default(false)
+  verification       String               @default("unverified")
+  paymentStatus      String               @default("outstanding")
+  disputeStatus      String               @default("none")
+  source             String               @default("manual")
+  providerCode       String               @default("paymyfines")
+  officialReceiptRef String?
+  lastVerifiedAt     DateTime?
+  lastVerifiedBy     String?
+  notes              String               @default("")
+  history            Json                 @default("[]")
+  recordedBy         String
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+  organisation       Organisation         @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  attempts           FinePaymentAttempt[]
+  payments           FinePaymentRecord[]
+  disputes           FineDispute[]
+
+  @@unique([organisationId, referenceKey])
+  @@index([organisationId, paymentStatus])
+  @@index([organisationId, vehicleId])
+}
+
+/// One official-portal handoff. Idempotent per organisation and key.
+model FinePaymentAttempt {
+  id                String     @id @default(uuid())
+  organisationId    String
+  noticeId          String
+  idempotencyKey    String
+  status            String     @default("handoff_opened")
+  channel           String     @default("official_portal")
+  officialUrl       String
+  providerReference String?
+  initiatedBy       String
+  initiatedById     String?
+  resolution        String?
+  resolvedAt        DateTime?
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+  notice            FineNotice @relation(fields: [noticeId], references: [id], onDelete: Cascade)
+
+  @@unique([organisationId, idempotencyKey])
+  @@index([noticeId])
+}
+
+/// Evidence that a fine was paid. Counts only once verified by someone other than the person who recorded it.
+model FinePaymentRecord {
+  id              String     @id @default(uuid())
+  organisationId  String
+  noticeId        String
+  attemptId       String?
+  /// verified_official_receipt | provider_confirmation
+  evidence        String
+  receiptNumber   String
+  amountMinor     Int
+  currency        String
+  paidAt          String
+  documentId      String?
+  status          String     @default("pending_verification")
+  recordedBy      String
+  recordedById    String?
+  verifiedBy      String?
+  verifiedById    String?
+  verifiedAt      DateTime?
+  rejectionReason String?
+  createdAt       DateTime   @default(now())
+  notice          FineNotice @relation(fields: [noticeId], references: [id], onDelete: Cascade)
+
+  @@unique([organisationId, receiptNumber])
+  @@index([noticeId])
+}
+
+model FineDispute {
+  id                String     @id @default(uuid())
+  organisationId    String
+  noticeId          String
+  status            String     @default("open")
+  reason            String
+  officialReference String?
+  outcome           String?
+  history           Json       @default("[]")
+  openedBy          String
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+  notice            FineNotice @relation(fields: [noticeId], references: [id], onDelete: Cascade)
+
+  @@index([noticeId])
 }

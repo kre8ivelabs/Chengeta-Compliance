@@ -299,6 +299,12 @@ export async function assertCapacity(db: Db, orgId: string, adding: Partial<Usag
   if (msg) throw new HttpError(402, 'plan_limit', msg);
 }
 
+/** Whether the plan includes a module. Background jobs use it to skip work the plan does not cover. */
+export async function hasModule(db: Db, orgId: string, module: ModuleKey): Promise<boolean> {
+  const sub = await loadSubscription(db, orgId);
+  return !sub || effectiveModules(sub).includes(module);
+}
+
 export async function assertModule(db: Db, orgId: string, module: ModuleKey): Promise<void> {
   const sub = await loadSubscription(db, orgId);
   if (!sub) return;

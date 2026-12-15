@@ -10,7 +10,8 @@ export type AlertKind =
   | 'rejected_document'
   | 'failed_inspection'
   | 'outstanding_payment'
-  | 'unmatched_transaction';
+  | 'unmatched_transaction'
+  | 'outstanding_fine';
 
 export type AlertStatus = 'open' | 'acknowledged' | 'in_progress' | 'resolved';
 export type AlertPriority = 'critical' | 'high' | 'medium' | 'low';
@@ -84,6 +85,7 @@ export const ALERT_KINDS: readonly AlertKind[] = [
   'failed_inspection',
   'outstanding_payment',
   'unmatched_transaction',
+  'outstanding_fine',
 ];
 
 export const DEFAULT_AUTOMATION_RULES: AutomationRule[] = [
@@ -96,7 +98,17 @@ export const DEFAULT_AUTOMATION_RULES: AutomationRule[] = [
   { kind: 'failed_inspection', enabled: true, priority: null, assigneeRole: 'operations_manager', escalateAfterDays: 3, channels: ['in_app', 'email'] },
   { kind: 'outstanding_payment', enabled: true, priority: null, assigneeRole: 'finance_officer', escalateAfterDays: 14, channels: ['in_app'] },
   { kind: 'unmatched_transaction', enabled: true, priority: null, assigneeRole: 'finance_officer', escalateAfterDays: null, channels: ['in_app'] },
+  { kind: 'outstanding_fine', enabled: true, priority: null, assigneeRole: 'finance_officer', escalateAfterDays: 14, channels: ['in_app', 'email'] },
 ];
+
+/**
+ * Stored rule lists predate newer alert kinds. Adds the default rule for any
+ * kind the organisation has not configured, keeping its own choices.
+ */
+export function withDefaultRules(rules: readonly AutomationRule[]): AutomationRule[] {
+  const have = new Set(rules.map((r) => r.kind));
+  return [...rules, ...DEFAULT_AUTOMATION_RULES.filter((d) => !have.has(d.kind)).map((d) => structuredClone(d))];
+}
 
 export function alertKey(kind: AlertKind, sourceId: string): string {
   return `${kind}:${sourceId}`;
@@ -116,6 +128,7 @@ export function defaultPriority(c: Pick<AlertCandidate, 'kind' | 'stage'>): Aler
       return 'low';
     case 'pending_verification':
     case 'outstanding_payment':
+    case 'outstanding_fine':
       return 'medium';
     default:
       return 'low';

@@ -29,7 +29,7 @@ import type {
   TollTransactionView,
 } from '@/types/operations';
 import type { Alert, AlertPriority, AlertStatus, AutomationRule, NotificationChannel } from '@/domain/alerts';
-import { reconcileAlerts } from '@/domain/alerts';
+import { reconcileAlerts, withDefaultRules } from '@/domain/alerts';
 import { buildAlertCandidates, type CandidateInspection, type CandidateUnmatched } from '@/domain/alertCandidates';
 import { buildMatchIndex, matchVehicle, normaliseRegistration, validateTollRow } from '@/domain/tolls';
 import { csvToObjects } from '@/domain/csv';
@@ -55,6 +55,17 @@ import {
 import type { MockDataset } from './data/generate';
 import { mockComplianceService } from './fleet.mock';
 import { channelProviderStatus } from './integrations.mock';
+import { fineAlertCandidates } from './fines.mock';
+import { assertModule } from './platformStore';
+
+const planAllows = (orgId: string, m: Parameters<typeof assertModule>[1]) => {
+  try {
+    assertModule(orgId, m);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 const notFound = (what: string) => new ApiError(404, { code: 'not_found', message: `${what} was not found.` });
 const invalid = (message: string, details?: Record<string, string[]>) => new ApiError(422, { code: 'validation_error', message, details });
@@ -113,7 +124,8 @@ export const mockMemberService = {
 
 export const mockSettingsService = {
   async get(orgId: string): Promise<OrganisationSettings> {
-    return mockDelay(structuredClone(getDataset(orgId).settings), 150);
+    const settings = structuredClone(getDataset(orgId).settings);
+    return mockDelay({ ...settings, automationRules: withDefaultRules(settings.automationRules) }, 150);
   },
   async update(orgId: string, patch: Partial<Omit<OrganisationSettings, 'updatedAt' | 'updatedBy'>>, summary: string): Promise<OrganisationSettings> {
     requirePermission('settings:manage');
@@ -193,9 +205,11 @@ export function syncAlerts(orgId: string): MockDataset {
     ...ds.vehicles.map((v) => ({ vehicleId: v.id, driverId: null, label: v.fleetNumber, items: evaluateVehicle(ds, v, now).items })),
     ...ds.drivers.filter((d) => d.status !== 'inactive').map((d) => ({ vehicleId: null, driverId: d.id, label: `${d.firstName} ${d.lastName}`, items: evaluateDriver(ds, d, now).items })),
   ];
-  const candidates = buildAlertCandidates({ subjects, failedInspections: failedInspectionCandidates(ds), unmatched: unmatchedCandidates(ds) }, ds.settings.policy, now, catLabel);
+  // Fines raise alerts only when the plan includes Traffic Fines.
+  const fines = planAllows(orgId, 'traffic_fines') ? fineAlertCandidates(orgId) : [];
+  const candidates = buildAlertCandidates({ subjects, failedInspections: failedInspectionCandidates(ds), unmatched: unmatchedCandidates(ds), fines }, ds.settings.policy, now, catLabel);
   const assigneeFor = (role: AutomationRule['assigneeRole']) => (role ? (ds.members.find((m) => m.role === role && m.status === 'active')?.id ?? null) : null);
-  const { alerts, notifications } = reconcileAlerts(ds.alerts, candidates, ds.settings.automationRules, { organisationId: orgId, now, newId: () => newId('alr'), assigneeFor });
+  const { alerts, notifications } = reconcileAlerts(ds.alerts, candidates, withDefaultRules(ds.settings.automationRules), { organisationId: orgId, now, newId: () => newId('alr'), assigneeFor });
   ds.alerts = alerts;
   const byKey = new Map(alerts.map((a) => [a.key, a]));
   for (const n of notifications) {
@@ -232,6 +246,7 @@ export function syncAlerts(orgId: string): MockDataset {
 
 function linkFor(a: Alert): string | null {
   if (a.kind === 'unmatched_transaction') return `${ROUTES.tolls}?tab=reconciliation`;
+  if (a.kind === 'outstanding_fine') return `${ROUTES.trafficFines}?notice=${a.sourceId.replace(/^fine:/, '')}`;
   if (a.kind === 'failed_inspection') return `${ROUTES.inspections}?tab=actions`;
   if (a.vehicleId) return `${ROUTES.complianceProfiles}/${a.vehicleId}${a.sourceId.startsWith('rec-') ? `?record=${a.sourceId}` : ''}`;
   if (a.driverId) return `${ROUTES.drivers}/${a.driverId}?tab=licences`;
