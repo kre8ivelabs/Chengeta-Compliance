@@ -22,6 +22,7 @@ const VehicleRegisterPage = lazy(() => import('@/features/vehicles/pages/Vehicle
 const VehicleProfilePage = lazy(() => import('@/features/vehicles/pages/VehicleProfilePage'));
 const ComplianceProfilesPage = lazy(() => import('@/features/compliance/pages/ComplianceProfilesPage'));
 const ComplianceProfileDetailPage = lazy(() => import('@/features/compliance/pages/ComplianceProfileDetailPage'));
+const FleetCheckPage = lazy(() => import('@/features/compliance/pages/FleetCheckPage'));
 const DriversPage = lazy(() => import('@/features/drivers/pages/DriversPage'));
 const DriverProfilePage = lazy(() => import('@/features/drivers/pages/DriverProfilePage'));
 const ZinaraPage = lazy(() => import('@/features/operations/pages/ZinaraPage'));
@@ -58,6 +59,7 @@ const DELIVERED = new Set<string>([
   ROUTES.dashboard,
   ROUTES.vehicles,
   ROUTES.complianceProfiles,
+  ROUTES.fleetCheck,
   ROUTES.drivers,
   ROUTES.zinara,
   ROUTES.permits,
@@ -115,6 +117,7 @@ export const router = createBrowserRouter([
               { path: `${ROUTES.vehicles}/:vehicleId`, element: <VehicleProfilePage /> },
               { path: ROUTES.complianceProfiles, element: <ComplianceProfilesPage /> },
               { path: `${ROUTES.complianceProfiles}/:vehicleId`, element: <ComplianceProfileDetailPage /> },
+              { path: ROUTES.fleetCheck, element: <FleetCheckPage /> },
               { path: ROUTES.drivers, element: <DriversPage /> },
               { path: `${ROUTES.drivers}/:driverId`, element: <DriverProfilePage /> },
               { path: ROUTES.zinara, element: <ZinaraPage /> },

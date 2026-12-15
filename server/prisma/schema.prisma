@@ -59,6 +59,7 @@ model Organisation {
   inspections          Inspection[]
   alerts               Alert[]
   notificationAttempts NotificationAttempt[]
+  complianceChecks     ComplianceCheck[]
 }
 
 model User {
@@ -980,4 +981,49 @@ model NotificationAttempt {
 model AlertSync {
   organisationId String   @id
   reconciledAt   DateTime
+}
+
+// ---------------------------------------------------------------------------
+// WS13: fleet compliance checks. Each run is stored with its findings so the
+// history is auditable and exports reproduce exactly what was shown.
+// ---------------------------------------------------------------------------
+
+model ComplianceCheck {
+  id               String                   @id @default(uuid())
+  organisationId   String
+  status           String                   @default("completed")
+  /// "web" or "api" (Enterprise API client).
+  trigger          String                   @default("web")
+  ranBy            String
+  ranById          String?
+  options          Json
+  summary          Json
+  /// Policy in force when the check ran, so the score can be explained later.
+  policySnapshot   Json
+  vehiclesAssessed Int
+  fleetScore       Int
+  startedAt        DateTime                 @default(now())
+  completedAt      DateTime?
+  organisation     Organisation             @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  vehicles         ComplianceCheckVehicle[]
+
+  @@index([organisationId, startedAt])
+}
+
+model ComplianceCheckVehicle {
+  id             String          @id @default(uuid())
+  checkId        String
+  organisationId String
+  vehicleId      String
+  fleetNumber    String
+  registration   String
+  score          Int
+  status         String
+  risk           String
+  issues         Int
+  finding        Json
+  check          ComplianceCheck @relation(fields: [checkId], references: [id], onDelete: Cascade)
+
+  @@index([checkId])
+  @@index([organisationId, vehicleId])
 }

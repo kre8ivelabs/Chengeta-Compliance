@@ -177,6 +177,17 @@ Implemented on the server, and covered by integration tests:
   reconciled from stored data with the shared rules in `src/domain/alerts.ts`
   under a per-organisation advisory lock; email, SMS and WhatsApp attempts
   are logged "not sent" until a provider is configured.
+- Fleet compliance check (WS13): `POST /compliance/checks` (permission
+  `compliance:check`; one run at a time per organisation),
+  `GET /compliance/checks`, `GET /compliance/checks/:id`,
+  `GET /compliance/checks/:id/export.csv` (permission `reports:export`,
+  audited). Each run stores its summary, the policy in force and one
+  finding per vehicle. Every finding carries its source (Live / verified,
+  Imported, Manually recorded, Pending verification, Not connected,
+  Stale / unavailable), when it was last checked and recorded, and whether
+  an external source was consulted. "Live" requires an integration in
+  state Live (`server/src/integrationStatus.ts`); none is Live, so no result
+  claims a government or provider system was consulted.
 - Health checks.
 
 Not yet available on the server. These answer
@@ -214,6 +225,7 @@ rules.
 | `billing.test.ts` | Ended trial is read-only but billing stays reachable; activation waits for finance confirmation and never follows a customer report; upgrades with prorated invoices and scheduled downgrades with usage checks; only billing managers change plans; past due, suspension after the grace period and recovery on confirmed payment; issued invoices immutable when prices change (also against direct SQL); rejecting unmatched reports and voiding with a reason; full-balance confirmation; admin view restricted to finance and pricing staff. |
 | `platform.test.ts` | Ticket isolation by organisation; the full support workflow with internal notes never shown to customers, reopening and its window; support access none by default, read-only under a grant, gone after expiry; customers kept out of `/platform`; each staff role's permissions; suspension with a reason makes the organisation read-only; organisation metadata without customer records; module entitlements enforced by the API; staff account management; cross-tenant attempts by header, id and query. |
 | `operations.test.ts` | Insurance directory per organisation; claims only under a policy held for the vehicle and only along the claim flow; toll accounts never connected and without balances; duplicate transaction references refused, dry-run imports change nothing, replayed files import nothing; reconciliation needs a vehicle or a note; a VID pass creates a roadworthiness record that is still pending verification; failures need defects; alert reconciliation is idempotent and isolated; resolution needs a note; no email/SMS/WhatsApp attempt is ever logged as delivered; plan modules enforced. |
+| `fleetCheck.test.ts` | Eligible vehicles only; every source Not connected and never Live; pending, manually recorded and missing requirements labelled as such with last-checked dates; history and audit per organisation; CSV export neutralises formulas and needs the export permission; auditors cannot run checks; a concurrent second run is refused. |
 | `payments.test.ts` | Unverified amounts never payable; recorder cannot verify; one request per beneficiary and currency; no double requesting; maker-checker above the limit; auditor cannot approve; `Idempotency-Key` required, replayed, and safe under concurrent duplicates; nothing paid without a signed notification; forged and stale signatures rejected and logged; replays ignored; partial, failed and retried payments; unbuilt providers refused; direct payments need a second person; refunds need a different approver and reopen obligations; ledger append-only and USD/ZWG only at the database level; tenant isolation; audit entries; only staff change providers; live mode refused without evidence; simulator refused in production. |
 
 ## Payments

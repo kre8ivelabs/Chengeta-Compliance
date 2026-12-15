@@ -128,7 +128,7 @@ export function onboardingRoutes(db: Db): Router {
           const d = await tx.driver.create({ data: { ...fields, organisationId: t.orgId } });
           // Captured expiries start as pending verification; importing is not verification.
           const add = (category: string, expiryDate: string, issuer: string, reference: string) =>
-            tx.complianceRecord.create({ data: { organisationId: t.orgId, driverId: d.id, category, reference, issuer, issueDate: today(), expiryDate, officer: t.auth.name } });
+            tx.complianceRecord.create({ data: { organisationId: t.orgId, driverId: d.id, category, reference, issuer, issueDate: today(), expiryDate, officer: t.auth.name, details: { source: 'import' } } });
           await add('driver_licence', licenceExpiry, 'Central Vehicle Registry (CVR)', d.licenceNumber);
           if (defensiveDrivingExpiry) await add('defensive_driving', defensiveDrivingExpiry, 'Traffic Safety Council of Zimbabwe', 'To be captured');
           if (medicalCertificateExpiry) await add('medical_certificate', medicalCertificateExpiry, 'Registered medical practitioner', 'To be captured');

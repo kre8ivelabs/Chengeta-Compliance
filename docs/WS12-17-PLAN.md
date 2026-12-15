@@ -85,3 +85,14 @@ Each step is committed and pushed separately with its tests.
 - No result says a government or provider system was consulted unless an
   integration in state **Live** returned it. Today none is Live.
 - CHENGETA never collects or holds traffic fines or other third-party funds.
+
+## 5. Progress
+
+| Step | Status | Commit |
+|---|---|---|
+| WS12 insurance, tolls, VID, alerts, notifications, document lifecycle | Done: server, tests, API-mode browser run | `fdf7b33` |
+| WS13 fleet compliance check | Done: shared engine, server, history, CSV export, web page, tests, API-mode browser run | see git log |
+| WS14 traffic notices | Superseded by the traffic fines and PayMyFines brief (next) | |
+| WS15 intelligence | Not started | |
+| WS16 integration gateway | Not started; `liveCategories()` returns none until it lands | |
+| WS17 hardening | Not started | |

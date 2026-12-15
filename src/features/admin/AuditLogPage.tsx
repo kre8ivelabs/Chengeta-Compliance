@@ -80,6 +80,7 @@ const ACTION_LABEL: Record<AuditAction, string> = {
   organisation_registered: 'Organisation registered',
   closed: 'Closed',
   reopened: 'Reopened',
+  compliance_check_run: 'Fleet check run',
   support_access_requested: 'Support access requested',
   support_access_granted: 'Support access granted',
   support_access_revoked: 'Support access revoked',

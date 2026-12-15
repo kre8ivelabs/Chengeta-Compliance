@@ -44,6 +44,7 @@ export const PERMISSION_LABEL: Record<Permission, string> = {
   'drivers:write': 'Add and edit drivers',
   'drivers:assign': 'Assign drivers to vehicles',
   'compliance:update': 'Capture and renew compliance records',
+  'compliance:check': 'Run the fleet compliance check',
   'compliance:verify': 'Verify or reject records and documents',
   'documents:upload': 'Upload documents',
   'documents:delete': 'Delete documents',

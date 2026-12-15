@@ -11,6 +11,7 @@ export const ROUTES = {
   dashboard: '/dashboard',
   vehicles: '/fleet/vehicles',
   complianceProfiles: '/fleet/compliance-profiles',
+  fleetCheck: '/fleet/compliance-check',
   drivers: '/fleet/drivers',
   zinara: '/compliance/zinara',
   insurance: '/compliance/insurance',

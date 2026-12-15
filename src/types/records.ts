@@ -150,6 +150,7 @@ export type AuditAction =
   | 'organisation_registered'
   | 'closed'
   | 'reopened'
+  | 'compliance_check_run'
   | 'role_changed'
   | 'user_deactivated'
   | 'integration_synced'
