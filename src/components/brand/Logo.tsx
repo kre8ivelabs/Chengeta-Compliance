@@ -1,14 +1,20 @@
 import { cn } from '@/utils/cn';
 
-/** CHENGETA shield mark: a protective shield enclosing a "C". */
+/** CHENGETA mark: an open shield around a "C", sealed by a green check. */
 export function LogoMark({ className, inverted }: { className?: string; inverted?: boolean }) {
-  const bg = inverted ? '#FFFFFF' : '#0756A5';
-  const fg = inverted ? '#0756A5' : '#FFFFFF';
+  const blue = inverted ? '#FFFFFF' : '#0E64A8';
+  const green = '#5BDD0C';
   return (
-    <svg viewBox="0 0 32 32" className={className} aria-hidden focusable="false">
-      <rect width="32" height="32" rx="7" fill={bg} />
-      <path d="M16 6.5 8.5 9.4v6.1c0 4.7 3.1 8.6 7.5 10 4.4-1.4 7.5-5.3 7.5-10V9.4L16 6.5Z" fill="none" stroke={fg} strokeWidth="2" strokeLinejoin="round" />
-      <path d="M19.6 13.3a4.6 4.6 0 1 0 0 5.4" fill="none" stroke={fg} strokeWidth="2.2" strokeLinecap="round" />
+    <svg viewBox="205 225 610 610" className={className} aria-hidden focusable="false">
+      <path
+        d="M354 625Q272 480 263 318Q400 312 500 277Q600 312 740 318Q738 400 725 462"
+        fill="none"
+        stroke={blue}
+        strokeWidth="64"
+        strokeMiterlimit="8"
+      />
+      <path d="M607 430A120 120 0 1 0 607 580" fill="none" stroke={blue} strokeWidth="62" />
+      <path d="M392 668 500 774 697 586" fill="none" stroke={green} strokeWidth="70" strokeMiterlimit="8" />
     </svg>
   );
 }
