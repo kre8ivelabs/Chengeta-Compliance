@@ -30,6 +30,7 @@ const input = (tag: string): RegistrationInput => ({
   organisation: { legalName: `Trial Test Haulage ${tag}`, tradingName: '', registrationNumber: '', taxNumber: '', industry: 'Transport & logistics', address: '', city: '', country: 'Zimbabwe', phone: '+263 77 000 0000', email: `office@${tag}.co.zw`, fleetSize: 'medium', departments: [], branches: [] },
   administrator: { firstName: 'Rudo', lastName: 'Ncube', email: `rudo@${tag}.co.zw`, jobTitle: '', password: 'a-long-enough-password' },
   planCode: 'professional',
+  acceptedTerms: true,
 });
 
 describe('demonstration registration and activation', () => {

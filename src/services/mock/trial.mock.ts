@@ -1,5 +1,5 @@
 import { ApiError } from '@/services/api/errors';
-import { DEFAULT_PLANS } from '@/domain/entitlements';
+import { DEFAULT_PLANS, defaultCommercialSettings, publicCatalogue } from '@/domain/entitlements';
 import { DEFAULT_TRIAL_POLICY, trialDaysRemaining, trialEndFor, type TrialPolicy } from '@/domain/trial';
 import type { PublicPlan } from '@/types/commercial';
 import type { TrialOverview, TrialRow, TrialStatus } from '@/types/trial';
@@ -10,34 +10,20 @@ import { mockEntitlements } from './access.mock';
 
 /**
  * Demonstration trial services. They follow the server rules on the data kept
- * in this browser. Prices are never shown in the demonstration: the public
- * catalogue reads "Pricing to be confirmed", as the server does until prices
- * are published.
+ * in this browser.
  */
 
 const DAY = 86_400_000;
 let policy: TrialPolicy = { ...DEFAULT_TRIAL_POLICY };
 
+/**
+ * The demonstration publishes the approved catalogue prices, built by the same
+ * function the API uses (publicCatalogue). The API publishes them only when the
+ * deployment sets PUBLIC_PRICES_PUBLISHED=true.
+ */
 export const mockPublicService = {
   async plans(): Promise<PublicPlan[]> {
-    return mockDelay(
-      DEFAULT_PLANS.filter((p) => p.active).map((p) => ({
-        code: p.code,
-        name: p.name,
-        description: p.description,
-        currency: null,
-        monthlyPriceMinor: null,
-        annualPriceMinor: null,
-        pricesPublished: false,
-        includedVehicles: p.includedVehicles,
-        includedUsers: p.includedUsers,
-        modules: [...p.modules],
-        customAgreement: p.customAgreement,
-        trialDays: p.customAgreement ? 0 : p.trialDays,
-        selfServiceTrial: !p.customAgreement && p.trialDays > 0,
-      })),
-      150,
-    );
+    return mockDelay(publicCatalogue(DEFAULT_PLANS, defaultCommercialSettings(new Date().toISOString()), true), 150);
   },
 };
 

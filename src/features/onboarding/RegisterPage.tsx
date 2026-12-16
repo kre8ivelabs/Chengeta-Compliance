@@ -132,6 +132,7 @@ export default function RegisterPage() {
       organisation: { legalName: org.legalName.trim(), tradingName: '', registrationNumber: '', taxNumber: '', industry: org.industry, address: '', city: '', country: org.country, phone: org.phone.trim(), email: org.email.trim(), fleetSize: org.fleetSize, departments: [], branches: [] },
       administrator: { firstName: admin.firstName.trim(), lastName: admin.lastName.trim(), email: adminEmail, jobTitle: '', password: admin.password },
       planCode: plan,
+      acceptedTerms: true,
     };
     try {
       const res = await registrationService.register(input, idempotencyKey);
@@ -154,17 +155,17 @@ export default function RegisterPage() {
         <div className="rounded-card bg-white p-6 shadow-card md:p-8">
           <ol className="flex flex-wrap items-center gap-x-6 gap-y-2" aria-label="Registration steps">
             {STEPS.map((label, i) => (
-              <li key={label} aria-current={i === step ? 'step' : undefined} className={cn('flex items-center gap-2 text-sm', i === step ? 'font-medium text-ink' : 'text-ink-secondary')}>
-                <span className={cn('flex h-6 w-6 items-center justify-center rounded-full text-xs', i < step ? 'bg-success text-white' : i === step ? 'bg-brand text-white' : 'bg-workspace text-ink-secondary')}>{i < step ? <Check className="h-3.5 w-3.5" aria-hidden /> : i + 1}</span>
+              <li key={label} aria-current={i === step ? 'step' : undefined} className={cn('flex items-center gap-2 text-sm', i === step ? 'font-medium text-ink' : 'text-ink-subtle')}>
+                <span className={cn('flex h-6 w-6 items-center justify-center rounded-full text-xs', i < step ? 'bg-success text-white' : i === step ? 'bg-brand text-white' : 'bg-workspace text-ink-subtle')}>{i < step ? <Check className="h-3.5 w-3.5" aria-hidden /> : i + 1}</span>
                 {label}
                 {i < step && <span className="sr-only">(completed)</span>}
               </li>
             ))}
           </ol>
           <h1 ref={heading} tabIndex={-1} className="mt-6 text-2xl font-semibold tracking-tight text-ink outline-none">
-            {step === 0 ? 'Start your 14-day free trial' : 'Create your administrator account'}
+            {step === 0 ? 'Experience Complete Fleet Compliance Control for 14 Days.' : 'Create your administrator account'}
           </h1>
-          <p className="mt-1 text-sm text-ink-secondary">{step === 0 ? 'Tell us about your organisation. It takes about two minutes.' : 'You will be the Organisation Administrator and can invite your team once your email is confirmed.'}</p>
+          <p className="mt-1 text-sm text-ink-subtle">{step === 0 ? 'Explore CHENGETA Compliance with no credit card required. Tell us about your organisation; it takes about two minutes.' : 'You will be the Organisation Administrator and can invite your team once your email is confirmed.'}</p>
           {isDemonstrationMode && (
             <p className="mt-4 rounded-md bg-warning-soft px-3 py-2 text-sm text-warning-text">Demonstration environment: the organisation is kept in this browser only and no email is sent.</p>
           )}
@@ -200,13 +201,13 @@ export default function RegisterPage() {
                 </FormField>
                 <fieldset className="sm:col-span-2">
                   <legend className="text-sm font-medium text-ink">Plan for your trial</legend>
-                  <p className="text-xs text-ink-secondary">Your trial includes the modules of the plan you choose. You can change plan at any time. Enterprise is arranged with CHENGETA directly.</p>
+                  <p className="text-xs text-ink-subtle">Your trial includes the modules of the plan you choose. You can change plan at any time. Enterprise is arranged with CHENGETA directly.</p>
                   <div className="mt-2 grid gap-2 sm:grid-cols-3">
                     {(trialPlans.length ? trialPlans : SELF_SERVICE.map((c) => ({ code: c, name: c[0]!.toUpperCase() + c.slice(1), description: '' }))).map((p) => (
                       <label key={p.code} className={cn('cursor-pointer rounded-md border p-3 text-sm transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-secondary', plan === p.code ? 'border-brand-secondary bg-brand-light' : 'border-line bg-white hover:border-brand-300')}>
                         <input type="radio" name="plan" className="sr-only" value={p.code} checked={plan === p.code} onChange={() => setPlan(p.code as PlanCode)} />
                         <span className="block font-medium text-ink">{p.name}</span>
-                        {p.description && <span className="mt-0.5 block text-xs text-ink-secondary">{p.description}</span>}
+                        {p.description && <span className="mt-0.5 block text-xs text-ink-subtle">{p.description}</span>}
                       </label>
                     ))}
                   </div>
@@ -296,7 +297,7 @@ export default function RegisterPage() {
           </form>
         </div>
 
-        <aside className="space-y-6 text-sm text-ink-secondary">
+        <aside className="space-y-6 text-sm text-ink-subtle">
           <div>
             <h2 className="text-base font-medium text-ink">What happens next</h2>
             <ol className="mt-3 space-y-3">
@@ -306,7 +307,7 @@ export default function RegisterPage() {
             </ol>
           </div>
           <ul className="space-y-1.5 border-t border-line pt-5">
-            <li>No payment card required.</li>
+            <li>No credit card required.</li>
             <li>Nothing is charged automatically.</li>
             <li>Your data is kept if the trial ends.</li>
           </ul>

@@ -247,7 +247,7 @@ describe('commercial administration', () => {
     const inv = before.invoices[0]!;
     const snapshot = structuredClone(inv);
     const starter = before.plans.find((p) => p.code === 'starter')!;
-    const after = await a.updatePlan('starter', { ...starter, monthlyPriceMinor: 5_900 }, 'Annual price review approved');
+    const after = await a.updatePlan('starter', { ...starter, monthlyPriceMinor: 6_900 }, 'Annual price review approved');
     expect(after.plans.find((p) => p.code === 'starter')!.version).toBe(starter.version + 1);
     expect(after.pricingChanges[0]!.changes.some((c) => c.field === 'monthly price')).toBe(true);
     expect(after.invoices.find((i) => i.id === inv.id)!.lines).toEqual(snapshot.lines);

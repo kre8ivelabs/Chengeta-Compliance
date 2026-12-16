@@ -3,8 +3,10 @@ import { getActiveOrganisation } from '@/services/api/client';
 import { ROLE_LABEL } from '@/constants/labels';
 import {
   DEFAULT_LIFECYCLE_POLICY,
+  featureRefusal,
   lifecyclePolicyOf,
   moduleRefusal,
+  type FeatureId,
   resolveEntitlements,
   type Entitlements,
   type LifecyclePolicy,
@@ -128,6 +130,8 @@ export function mockEntitlements(orgId: string): Entitlements & { plan: { code: 
   const status = sub ? (sub.status === 'trialing' && sub.trialEndsAt && new Date(sub.trialEndsAt) <= now ? 'expired' : sub.status) : null;
   const e = resolveEntitlements({
     planModules: plan ? plan.modules : [...PLAN_MODULES],
+    // Plans stored before tiered features existed carry none: treat them as unrestricted, as the API does without a plan list.
+    planFeatures: plan?.features ?? 'all',
     adjustments: accessState().entitlements[orgId] ?? [],
     status,
     accountSuspended: p.accountStatus[orgId] === 'suspended',
@@ -135,6 +139,13 @@ export function mockEntitlements(orgId: string): Entitlements & { plan: { code: 
     now,
   });
   return { ...e, plan: plan ? { code: plan.code, name: plan.name } : null };
+}
+
+/** Throws as the API does when the plan does not include a tiered feature. */
+export function assertFeatureAccess(orgId: string, feature: FeatureId, operation: 'read' | 'write' | 'export' = 'read'): void {
+  const e = mockEntitlements(orgId);
+  const r = featureRefusal(e, feature, operation, e.plan?.name);
+  if (r) throw new ApiError(r.status, { code: r.code, message: r.message });
 }
 
 /** Throws as the API does when the module or the operation is not allowed. */
@@ -265,6 +276,7 @@ export const mockAccessService = {
         modules: e.states,
         restrictions: e.restrictions,
         exportsAllowed: e.exportsAllowed,
+        features: e.features,
         supportAccess: support,
       },
       60,

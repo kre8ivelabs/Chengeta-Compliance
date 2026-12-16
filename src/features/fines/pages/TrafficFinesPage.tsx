@@ -22,7 +22,7 @@ import { useToast } from '@/components/feedback/ToastProvider';
 import { useAttributionRequests, useCheckFineProvider, useFineNotices, useFinePayments, useFineProviders, useFineSummary, useImportFines, useRematchAll, useStartBulkFinePayment, useUpdateFineConnection } from '@/hooks/useFineQueries';
 import { useDrivers, useVehicles } from '@/hooks/useFleetQueries';
 import { ATTRIBUTION_STATUS_LABEL, REPEAT_OFFENDER_MONTHS, REPEAT_OFFENDER_THRESHOLD, type AttributionStatus } from '@/domain/fineAttribution';
-import { useModuleEntitlement, usePermission } from '@/hooks/usePermission';
+import { useFeatureEntitlement, usePermission } from '@/hooks/usePermission';
 import { useTabParam } from '@/hooks/useTabParam';
 import { isDemonstrationMode } from '@/config/env';
 import { ROUTES } from '@/constants/routes';
@@ -231,7 +231,7 @@ function NoticesTab({ filters, setFilters, onOpen }: { filters: Filters; setFilt
   const drivers = useDrivers();
   const vehicles = useVehicles();
   // Bulk processing is a Professional-plan feature; the API refuses it otherwise.
-  const bulkInPlan = useModuleEntitlement('traffic_fines').available;
+  const bulkInPlan = useFeatureEntitlement('fine_bulk_processing').available;
   const canPay = usePermission('fines.payment.initiate') && bulkInPlan;
   const bulk = useStartBulkFinePayment();
   const [selected, setSelected] = useState<string[]>([]);
@@ -779,7 +779,7 @@ function ProviderTab() {
 // ---------------- Page ----------------
 
 export default function TrafficFinesPage() {
-  const attribution = useModuleEntitlement('traffic_fines').available;
+  const attribution = useFeatureEntitlement('fine_driver_attribution').available;
   const tabs = TABS.filter((t) => attribution || (t !== 'drivers' && t !== 'review'));
   const [tab, setTab] = useTabParam(tabs, 'overview');
   const [params, setParams] = useSearchParams();

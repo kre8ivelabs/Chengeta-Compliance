@@ -103,7 +103,7 @@ describe('module entitlements', () => {
     const before = await db.plan.findUniqueOrThrow({ where: { code: 'starter' } });
     const list = (await staff.finance_admin.get('/platform/entitlements')).body.data;
     const starter = list.plans.find((p: { code: string }) => p.code === 'starter');
-    const next = [...starter.modules, 'reports'];
+    const next = [...starter.modules, 'workflows'];
     expect((await staff.finance_admin.put('/platform/plans/starter/modules', { modules: next, version: starter.version + 1, reason: REASON })).status).toBe(409);
     expect((await staff.finance_admin.put('/platform/plans/starter/modules', { modules: ['dashboard'], version: starter.version, reason: REASON })).status).toBe(422);
     const res = await staff.finance_admin.put('/platform/plans/starter/modules', { modules: next, version: starter.version, reason: REASON });

@@ -142,12 +142,12 @@ export function normaliseModules(values: readonly string[] | null | undefined): 
   return MODULE_IDS.filter((m) => out.has(m));
 }
 
-const STARTER: ModuleId[] = ['vehicles', 'drivers', 'compliance', 'documents', 'renewals', 'alerts', 'zinara', 'insurance', 'tolls', 'inspections', 'permits', 'payments', 'quotations'];
-const PROFESSIONAL: ModuleId[] = [...STARTER, 'traffic_fines', 'workflows', 'reports'];
-const BUSINESS: ModuleId[] = [...PROFESSIONAL, 'finance', 'reconciliation', 'intelligence', 'integrations'];
-const ENTERPRISE: ModuleId[] = [...BUSINESS, 'enterprise_api', 'webhooks', 'developer_portal'];
+// Approved plan structure (December 2026). Seed values for new environments; live plans are edited in the Control Centre.
+const STARTER: ModuleId[] = ['vehicles', 'drivers', 'compliance', 'documents', 'renewals', 'alerts', 'zinara', 'insurance', 'tolls', 'inspections', 'permits', 'traffic_fines', 'payments', 'quotations', 'reports'];
+const PROFESSIONAL: ModuleId[] = [...STARTER, 'workflows', 'finance'];
+const BUSINESS: ModuleId[] = [...PROFESSIONAL, 'reconciliation', 'intelligence', 'integrations', 'enterprise_api', 'webhooks', 'developer_portal'];
+const ENTERPRISE: ModuleId[] = [...BUSINESS];
 
-/** Seed values for new environments only. Live plans are edited in Platform Administration. */
 export const DEFAULT_PLAN_MODULES = { starter: STARTER, professional: PROFESSIONAL, business: BUSINESS, enterprise: ENTERPRISE } as const;
 
 /** The module a page or API path belongs to. Longest prefix wins. */

@@ -25,7 +25,7 @@ import {
   useStartFinePayment,
   useVerifyFine,
 } from '@/hooks/useFineQueries';
-import { useModuleEntitlement, usePermission } from '@/hooks/usePermission';
+import { useFeatureEntitlement, usePermission } from '@/hooks/usePermission';
 import { ROUTES } from '@/constants/routes';
 import { DISPUTE_FLOW, FINE_ATTEMPT_LABEL, FINE_DISPUTE_LABEL, FINE_SOURCE_LABEL, OFFICIAL_FINE_PORTAL, OPEN_ATTEMPT, OPEN_DISPUTE } from '@/domain/fines';
 import { formatMoney } from '@/domain/money';
@@ -65,9 +65,9 @@ export function FineNoticePanel({ id, onClose }: { id: string; onClose: () => vo
 
 function Body({ n }: { n: FineNoticeDetail }) {
   // Permissions from the role, features from the plan (Professional and above). Display only: the API enforces both.
-  const verification = useModuleEntitlement('traffic_fines').available;
-  const handoff = useModuleEntitlement('traffic_fines').available;
-  const attribution = useModuleEntitlement('traffic_fines').available;
+  const verification = useFeatureEntitlement('fine_verification_disputes').available;
+  const handoff = useFeatureEntitlement('fine_portal_handoff').available;
+  const attribution = useFeatureEntitlement('fine_driver_attribution').available;
   const canWrite = usePermission('fines.update');
   const canVerify = usePermission('fines.verify') && verification;
   const canVerifyReceipt = usePermission('fines.payment.verify') && verification;

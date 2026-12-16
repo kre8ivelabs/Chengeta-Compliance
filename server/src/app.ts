@@ -1,3 +1,4 @@
+import { platformEnquiryRoutes, publicEnquiryRoutes } from './routes/enquiries.ts';
 import { operationsRoutes } from './routes/operations.ts';
 import { fleetCheckRoutes } from './routes/fleetCheck.ts';
 import { fineRoutes } from './routes/fines.ts';
@@ -70,6 +71,7 @@ export function createApp({ db, env, storage = localStorage(env.STORAGE_DIR), lo
   api.use('/auth', authRoutes(db, env));
   // Public: registration, email verification, invitation acceptance, password reset.
   api.use(accountRoutes(db, env));
+  api.use(publicEnquiryRoutes(db, env));
 
   // Signed-in routes that are not tied to one organisation.
   api.use(requireAuth);
@@ -90,6 +92,8 @@ export function createApp({ db, env, storage = localStorage(env.STORAGE_DIR), lo
   api.use('/platform', platformTrialRoutes(db, env));
   api.use('/platform', platformPaymentRoutes(db, adapters));
   api.use('/platform', platformEntitlementRoutes(db));
+  api.use('/platform', platformEnquiryRoutes(db));
+  // Last: it ends with a 404 for unknown /platform paths.
   api.use('/platform', platformAdminRoutes(db, env));
 
   // Everything below is tenant data: membership (or a customer-granted support grant) is checked on every request.

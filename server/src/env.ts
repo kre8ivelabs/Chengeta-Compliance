@@ -39,6 +39,9 @@ const schema = z.object({
    * Development and test only: return activation and verification links in API
    * responses so the flow can be completed without email. Refused in staging and production.
    */
+  /** Where website enquiries are notified. Optional; recorded as an outbound email (not sent until a provider exists). */
+  ENQUIRY_NOTIFY_EMAIL: z.preprocess((v) => (v === '' ? undefined : v), z.email().optional()),
+  ENQUIRY_RATE_LIMIT_PER_HOUR: z.coerce.number().int().min(1).max(10_000).default(20),
   EMAIL_LINKS_IN_RESPONSE: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
   /** Show plan prices on the public website. Off until CHENGETA approves the prices: the site then says "Pricing to be confirmed". */
   PUBLIC_PRICES_PUBLISHED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),

@@ -81,6 +81,8 @@ export interface EntitlementAdjustment {
 
 export interface EntitlementInput {
   planModules: readonly string[];
+  /** Tiered features the plan includes, or 'all' (organisations without a subscription record, which predate plans). */
+  planFeatures?: readonly string[] | 'all';
   adjustments: readonly EntitlementAdjustment[];
   status: SubscriptionStatus | null;
   accountSuspended: boolean;
@@ -103,6 +105,10 @@ export interface Entitlements {
   restrictions: string[];
   /** Whether exports of readable modules are allowed in the current mode. */
   exportsAllowed: boolean;
+  /** Tiered features the plan includes ('all' when there is no plan record). */
+  planFeatures: FeatureId[] | 'all';
+  /** Features usable now. */
+  features: FeatureId[];
 }
 
 const isLive = (a: EntitlementAdjustment, now: Date) => !a.revokedAt && (!a.expiresAt || new Date(a.expiresAt) > now);
@@ -136,7 +142,9 @@ export function resolveEntitlements(input: EntitlementInput): Entitlements {
   if (input.accountSuspended) restrictions.push('The account is suspended by CHENGETA. Contact CHENGETA support.');
   if (mode === 'read_only') restrictions.push('Records are read-only until the subscription is restored. Billing, support and exports remain available.');
   if (mode === 'restricted') restrictions.push('Only core records can be viewed until the subscription is restored. Billing, support and exports remain available. No data has been deleted.');
-  return { mode, status: input.status, entitled, available, states, sources, restrictions, exportsAllowed: mode !== 'restricted' || input.policy.exportsWhenRestricted };
+  const planFeatures: FeatureId[] | 'all' = input.planFeatures === 'all' || input.planFeatures === undefined ? 'all' : input.planFeatures.filter(isFeatureId);
+  const features = (Object.keys(FEATURES) as FeatureId[]).filter((f) => featureAvailable({ states, planFeatures }, f));
+  return { mode, status: input.status, entitled, available, states, sources, restrictions, exportsAllowed: mode !== 'restricted' || input.policy.exportsWhenRestricted, planFeatures, features };
 }
 
 export type AccessRefusal = { status: 402 | 403; code: 'not_in_plan' | 'subscription_restricted' | 'subscription_inactive'; message: string };
@@ -157,9 +165,49 @@ export const FEATURES = {
   fleet_compliance_check: 'compliance',
   bulk_import: 'vehicles',
   fine_portal_handoff: 'traffic_fines',
+  fine_driver_attribution: 'traffic_fines',
+  fine_bulk_processing: 'traffic_fines',
+  fine_verification_disputes: 'traffic_fines',
   payment_provider_checkout: 'payments',
   scheduled_reports: 'reports',
   api_keys: 'developer_portal',
 } as const satisfies Record<string, ModuleId>;
 
 export type FeatureId = keyof typeof FEATURES;
+
+/**
+ * Features sold by plan tier, on top of their module: a plan must list them
+ * (Plan.planFeatures). Every other feature comes with its module.
+ */
+export const TIERED_FEATURES: readonly FeatureId[] = ['fine_portal_handoff', 'fine_driver_attribution', 'fine_bulk_processing', 'fine_verification_disputes'];
+
+export const FEATURE_LABEL: Record<FeatureId, string> = {
+  fleet_compliance_check: 'Fleet compliance check',
+  bulk_import: 'Bulk import',
+  fine_portal_handoff: 'PayMyFines management workflow',
+  fine_driver_attribution: 'Historical driver-fine attribution',
+  fine_bulk_processing: 'Bulk fine processing',
+  fine_verification_disputes: 'Fine verification, disputes and receipt verification',
+  payment_provider_checkout: 'Provider checkout',
+  scheduled_reports: 'Scheduled reports',
+  api_keys: 'API keys',
+};
+
+export function isFeatureId(value: unknown): value is FeatureId {
+  return typeof value === 'string' && value in FEATURES;
+}
+
+/** Whether a feature is usable: its module is available and, for a tiered feature, the plan includes it. */
+export function featureAvailable(e: Pick<Entitlements, 'states' | 'planFeatures'>, feature: FeatureId): boolean {
+  const state = e.states[FEATURES[feature]];
+  if (state !== 'available' && state !== 'read_only') return false;
+  return !TIERED_FEATURES.includes(feature) || e.planFeatures === 'all' || e.planFeatures.includes(feature);
+}
+
+/** Refusal for a feature, or null when allowed. */
+export function featureRefusal(e: Entitlements, feature: FeatureId, operation: 'read' | 'write' | 'export', planName = 'current'): AccessRefusal | null {
+  const m = moduleRefusal(e, FEATURES[feature], operation, planName);
+  if (m) return m;
+  if (!featureAvailable(e, feature)) return { status: 403, code: 'not_in_plan', message: `${FEATURE_LABEL[feature]} is not included in the ${planName} plan. An administrator can upgrade under Subscription & Billing.` };
+  return null;
+}

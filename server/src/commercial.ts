@@ -3,7 +3,8 @@ import type { Prisma, Plan as PlanRow, Subscription as SubRow, SubscriptionInvoi
 import type { Tx } from './payments/engine.ts';
 import { nextNumber, postLedger, serial } from './payments/engine.ts';
 import { HttpError } from './errors.ts';
-import { addPeriod, capacityMessage, effectiveTerms, subscriptionCharge } from '../../src/domain/entitlements.ts';
+import { addPeriod, capacityMessage, effectiveTerms, priceLockFor, subscriptionCharge } from '../../src/domain/entitlements.ts';
+import { isFeatureId } from '../../src/domain/access.ts';
 import type {
   BillingPeriod,
   CommercialSettings,
@@ -14,6 +15,8 @@ import type {
   ModuleKey,
   PlanCode,
   PlanConfig,
+  PlanHighlight,
+  PriceLock,
   Receipt,
   Subscription,
   SubscriptionEvent,
@@ -47,6 +50,9 @@ export function planDto(p: PlanRow): PlanConfig {
     customAgreement: p.customAgreement,
     modules: normaliseModules(p.features),
     restrictions: p.restrictions,
+    onboardingFeeMinor: p.onboardingFeeMinor,
+    features: p.planFeatures.filter(isFeatureId),
+    highlights: Array.isArray(p.highlights) ? (p.highlights as unknown as PlanHighlight[]) : [],
     trialDays: p.trialDays,
     active: p.active,
     version: p.version,
@@ -78,6 +84,7 @@ export function subscriptionDto(s: SubWithPlan): Subscription {
     scheduledChange: (s.scheduledChange as Subscription['scheduledChange']) ?? null,
     cancelAtPeriodEnd: s.cancelAtPeriodEnd,
     customTerms: (s.customTerms as CustomTerms | null) ?? null,
+    priceLock: lockOf(s),
   };
 }
 
@@ -159,10 +166,19 @@ export function effectiveModules(sub: SubWithPlan, adjustments: readonly { modul
   return normaliseModules([...set]);
 }
 
-/** Lines for the next period at current prices and usage. */
+/** The subscription's agreed price, if it holds one. */
+export const lockOf = (sub: { priceLock: unknown }): PriceLock | null => (sub.priceLock && typeof sub.priceLock === 'object' ? (sub.priceLock as PriceLock) : null);
+
+/** A price lock at the plan's current catalogue price, for a subscription that starts paying or changes plan. */
+export const planLock = (plan: PlanRow, reason: string) => priceLockFor({ monthlyPriceMinor: plan.priceMinor, annualPriceMinor: plan.annualPriceMinor, additionalVehicleMinor: plan.additionalVehicleMinor, version: plan.version }, reason) as unknown as Prisma.InputJsonValue;
+
+/** Paid subscriptions hold a price lock; trials do not (they agree to a price when they convert). */
+export const isPaidStatus = (status: string) => status === 'active' || status === 'past_due' || status === 'suspended';
+
+/** Lines for the next period at the agreed (or current) prices and usage. */
 export async function chargeFor(tx: Tx | Db, sub: SubWithPlan) {
   const settings = await commercialSettings(tx);
-  return subscriptionCharge(planDto(sub.plan), (sub.customTerms as CustomTerms | null) ?? null, sub.billingPeriod as BillingPeriod, await usageOf(tx, sub.organisationId), settings);
+  return subscriptionCharge(planDto(sub.plan), (sub.customTerms as CustomTerms | null) ?? null, sub.billingPeriod as BillingPeriod, await usageOf(tx, sub.organisationId), settings, lockOf(sub));
 }
 
 /**
@@ -231,7 +247,7 @@ export async function syncSubscription(tx: Tx, orgId: string, now = new Date()):
   if (change && new Date(change.effectiveAt) <= now && sub.status !== 'cancelled') {
     const to = await tx.plan.findUnique({ where: { code: change.planCode } });
     if (to) {
-      await save({ plan: { connect: { id: to.id } }, billingPeriod: change.billingPeriod, scheduledChange: null as unknown as Prisma.InputJsonValue });
+      await save({ plan: { connect: { id: to.id } }, billingPeriod: change.billingPeriod, scheduledChange: null as unknown as Prisma.InputJsonValue, ...(isPaidStatus(sub.status) && !to.customAgreement ? { priceLock: planLock(to, `Scheduled change to ${to.name}.`) } : {}) });
       await subEvent(tx, orgId, 'System', 'downgraded', `Moved to ${to.name} (${change.billingPeriod}) as scheduled.`, new Date(change.effectiveAt));
     }
   }
@@ -303,7 +319,7 @@ export async function assertCapacity(db: Db, orgId: string, adding: Partial<Usag
   const sub = await assertWritable(db, orgId);
   if (!sub) return;
   const plan = planDto(sub.plan);
-  const msg = capacityMessage(plan.name, effectiveTerms(plan, (sub.customTerms as CustomTerms | null) ?? null), await usageOf(db, orgId), adding);
+  const msg = capacityMessage(plan.name, effectiveTerms(plan, (sub.customTerms as CustomTerms | null) ?? null, lockOf(sub)), await usageOf(db, orgId), adding);
   if (msg) throw new HttpError(402, 'plan_limit', msg);
 }
 

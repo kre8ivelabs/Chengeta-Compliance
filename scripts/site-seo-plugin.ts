@@ -82,7 +82,7 @@ export function siteSeoPlugin(): Plugin {
       writeFileSync(join(outDir, 'app-shell.html'), render(null));
 
       const robots = live
-        ? ['User-agent: *', 'Allow: /', ...['/dashboard', '/fleet/', '/compliance/', '/admin/', '/platform', '/onboarding', '/register/verify', '/invitation', '/reset-password'].map((d) => `Disallow: ${d}`), '', `Sitemap: ${base}/sitemap.xml`, '']
+        ? ['User-agent: *', 'Allow: /', ...['/dashboard', '/fleet/', '/compliance/', '/admin/', '/control-centre', '/onboarding', '/register/verify', '/verify-email', '/invitation', '/reset-password'].map((d) => `Disallow: ${d}`), '', `Sitemap: ${base}/sitemap.xml`, '']
         : ['# Not a production build: nothing here should be indexed.', 'User-agent: *', 'Disallow: /', ''];
       writeFileSync(join(outDir, 'robots.txt'), robots.join('\n'));
       if (live) {

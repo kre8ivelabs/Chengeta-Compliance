@@ -23,7 +23,7 @@ export default function AboutPage() {
             {PRINCIPLES.map((p) => (
               <li key={p.title}>
                 <h3 className="text-base font-medium text-ink">{p.title}</h3>
-                <p className="mt-1.5 text-sm leading-relaxed text-ink-secondary">{p.body}</p>
+                <p className="mt-1.5 text-sm leading-relaxed text-ink-subtle">{p.body}</p>
               </li>
             ))}
           </ul>
@@ -31,7 +31,7 @@ export default function AboutPage() {
       </Section>
       <Section tone="tint">
         <SectionHeading title="What CHENGETA is not" />
-        <ul className="mt-8 max-w-3xl space-y-4 text-sm leading-relaxed text-ink-secondary">
+        <ul className="mt-8 max-w-3xl space-y-4 text-sm leading-relaxed text-ink-subtle">
           {LIMITS.map((l) => (
             <li key={l} className="border-l-2 border-brand-300 pl-4">{l}</li>
           ))}

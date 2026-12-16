@@ -9,6 +9,7 @@
  * Staff see payment records (amounts, references, statuses) needed to run
  * billing and settlements; they do not gain access to customer documents.
  */
+import { TIERED_FEATURES } from '@/domain/access';
 import type { Currency } from '@/types/compliance';
 import type { CommercialSettings, CreditNote, CustomTerms, Invoice, InvoiceLine, PlanCode, PlanConfig, PlanConfigInput, PricingChange, ServiceFee } from '@/types/commercial';
 import type { Beneficiary, LedgerEntry, PaymentProvider, PaymentRequest, PaymentTransaction, ProviderMode, RefundRecord, SettlementBatch, WebhookEvent } from '@/types/payments';
@@ -145,6 +146,8 @@ export const mockCommercialAdminService = {
     nonNegInt(input.includedVehicles, 'includedVehicles', errors, plan.customAgreement);
     nonNegInt(input.includedUsers, 'includedUsers', errors, plan.customAgreement);
     nonNegInt(input.additionalVehicleMinor, 'additionalVehicleMinor', errors);
+    if (input.onboardingFeeMinor !== undefined) nonNegInt(input.onboardingFeeMinor, 'onboardingFeeMinor', errors);
+    if (input.features?.some((f) => !TIERED_FEATURES.includes(f))) errors.features = ['Unknown feature.'];
     if (!Number.isInteger(input.trialDays) || input.trialDays < 0 || input.trialDays > 90) errors.trialDays = ['Trial must be 0–90 days.'];
     if (!input.modules.length) errors.modules = ['Choose at least one module.'];
     if (input.modules.some((m) => !ALL_MODULES.includes(m))) errors.modules = ['Unknown module.'];
@@ -165,6 +168,8 @@ export const mockCommercialAdminService = {
       restrictions: input.restrictions.map((r) => r.trim()).filter(Boolean),
       trialDays: input.trialDays,
       active: input.active,
+      onboardingFeeMinor: input.onboardingFeeMinor === undefined ? (plan.onboardingFeeMinor ?? null) : input.onboardingFeeMinor,
+      features: input.features === undefined ? (plan.features ?? []) : [...new Set(input.features)],
     });
     const m = (v: unknown) => money(v as number | null, plan.currency);
     const changes = diff(before, plan, [
@@ -175,6 +180,8 @@ export const mockCommercialAdminService = {
       { key: 'includedVehicles', label: 'included vehicles' },
       { key: 'includedUsers', label: 'included users' },
       { key: 'additionalVehicleMinor', label: 'additional vehicle rate', fmt: (v) => (v == null ? 'hard limit' : m(v)) },
+      { key: 'onboardingFeeMinor', label: 'onboarding fee', fmt: (v) => (v == null ? 'none' : m(v)) },
+      { key: 'features', label: 'plan features' },
       { key: 'modules', label: 'modules' },
       { key: 'restrictions', label: 'restrictions' },
       { key: 'trialDays', label: 'trial days' },

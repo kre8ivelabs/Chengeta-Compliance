@@ -30,8 +30,9 @@ import { useAuth } from '@/app/contexts/AuthContext';
 import { OrganisationEntitlementsModal, PlatformEntitlements } from './PlatformEntitlements';
 import { PlatformInvoices, PlatformPayments } from './PlatformBilling';
 import { PlatformTrials } from './PlatformTrials';
+import { PlatformEnquiries } from './PlatformEnquiries';
 
-export const TABS = ['organisations', 'trials', 'entitlements', 'pricing', 'invoices', 'payments', 'support', 'access', 'users', 'security', 'health', 'technical', 'audit'] as const;
+export const TABS = ['organisations', 'trials', 'entitlements', 'pricing', 'invoices', 'payments', 'support', 'enquiries', 'access', 'users', 'security', 'health', 'technical', 'audit'] as const;
 type Tab = (typeof TABS)[number];
 /** Which platform permission shows each tab. Display only: the API enforces the same permissions. */
 const TAB_PERMISSION: Record<Tab, PlatformPermission | PlatformPermission[]> = {
@@ -42,6 +43,7 @@ const TAB_PERMISSION: Record<Tab, PlatformPermission | PlatformPermission[]> = {
   invoices: 'platform:billing:read',
   payments: 'platform:integrations:manage',
   support: 'platform:support:read',
+  enquiries: 'platform:support:read',
   access: 'platform:support_access:request',
   users: 'platform:users:manage',
   // Security monitoring, or (Platform Developers) their own elevation requests.
@@ -601,6 +603,7 @@ export default function PlatformPage() {
       { value: 'invoices', label: 'Invoices' },
       { value: 'payments', label: 'Payments & settlements' },
       { value: 'support', label: 'Support queue' },
+      { value: 'enquiries', label: 'Website enquiries' },
       { value: 'access', label: 'Support access' },
       { value: 'users', label: 'Staff' },
       { value: 'security', label: 'Security' },
@@ -625,6 +628,7 @@ export default function PlatformPage() {
         {current === 'invoices' && <PlatformInvoices />}
         {current === 'payments' && <PlatformPayments />}
         {current === 'support' && <SupportQueue />}
+        {current === 'enquiries' && <PlatformEnquiries canManage={has('platform:support:manage')} />}
         {current === 'access' && <SupportAccess />}
         {current === 'users' && <StaffAccounts />}
         {current === 'security' && (

@@ -25,7 +25,9 @@ export function Logo({ className, tone = 'dark', showProduct = true }: LogoProps
     <div className={cn('flex items-center gap-2.5', className)}>
       <LogoMark className="h-8 w-8 shrink-0" inverted={light} />
       <div className="leading-none">
-        <p className={cn('text-[0.8125rem] font-semibold tracking-[0.08em]', light ? 'text-white' : 'text-brand-deep')}>CHENGETA</p>
+        <p className={cn('text-[0.8125rem] font-semibold tracking-[0.08em]', light ? 'text-white' : 'text-brand-deep')}>
+          CHENGETA<span className="sr-only"> </span>
+        </p>
         {showProduct && (
           <p className={cn('mt-1 text-[0.625rem] font-medium uppercase tracking-[0.14em]', light ? 'text-white/70' : 'text-ink-secondary')}>
             Compliance

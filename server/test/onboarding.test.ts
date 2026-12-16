@@ -48,7 +48,7 @@ describe('organisation registration', () => {
     const before = Date.now();
     const act = await pub().post('/auth/activate', { token });
     expect(act.status).toBe(200);
-    expect(act.body.data.organisation).toMatchObject({ id: orgId, status: 'trial_started', trial: { planName: 'Starter', days: 14 } });
+    expect(act.body.data.organisation).toMatchObject({ id: orgId, status: 'trial_started', trial: { planName: 'Essential', days: 14 } });
     const sub = await db.subscription.findUniqueOrThrow({ where: { organisationId: orgId }, include: { plan: true } });
     expect(sub.status).toBe('trialing');
     expect(sub.plan.code).toBe('starter');

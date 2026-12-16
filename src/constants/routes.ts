@@ -1,7 +1,10 @@
 export const ROUTES = {
   // Public website (same origin as the application)
   home: '/',
-  product: '/product',
+  /** Public product (platform) page. The staff Control Centre is at ROUTES.platform (/control-centre). */
+  product: '/platform',
+  legacyProduct: '/product',
+  payMyFines: '/paymyfines',
   features: '/features',
   solutions: '/solutions',
   pricing: '/pricing',
@@ -11,6 +14,7 @@ export const ROUTES = {
   privacy: '/privacy',
   terms: '/terms',
   registerVerify: '/register/verify',
+  verifyEmail: '/verify-email',
 
   login: '/login',
   forgotPassword: '/forgot-password',
@@ -44,7 +48,9 @@ export const ROUTES = {
   organisation: '/admin/organisation',
   users: '/admin/users',
   billing: '/admin/billing',
-  platform: '/platform',
+  /** CHENGETA staff Control Centre. Was /platform; old links are redirected (see router). */
+  platform: '/control-centre',
+  legacyPlatform: '/platform',
   notifications: '/notifications',
   profile: '/account/profile',
   help: '/help',

@@ -53,6 +53,7 @@ export function accessRoutes(db: Db): Router {
       modules: e.states,
       restrictions: e.restrictions,
       exportsAllowed: e.exportsAllowed,
+      features: e.features,
       supportAccess: !!t.support,
     };
     res.json({ data });

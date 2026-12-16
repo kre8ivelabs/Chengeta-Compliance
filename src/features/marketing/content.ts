@@ -12,12 +12,94 @@ import { LIMITS } from '../../../site/src/content';
 
 export const HERO = {
   eyebrow: 'Enterprise Fleet Compliance & Financial Management Platform',
-  headline: 'Your Entire Fleet. One Compliance Platform.',
-  body: 'Take control of fleet compliance with one central platform. Manage vehicles, insurance, licensing, tolling, traffic fines, documents and renewals while keeping your entire organisation informed.',
+  headline: 'Take Control of Your Fleet Compliance.',
+  body: 'Manage vehicles, drivers, traffic fines, insurance, licensing, claims and compliance obligations from one intelligent fleet compliance platform.',
   primary: 'Start Your 14-Day Free Trial',
   secondary: 'Explore the Platform',
-  reassurance: ['14 days free', 'No payment card', 'Starts when you confirm your email'],
+  trust: 'Built for organisations that need visibility, accountability and control over fleet compliance.',
+  reassurance: ['14 days free', 'No credit card required', 'Starts when you confirm your email'],
 };
+
+export const PROBLEMS = {
+  title: 'Fleet compliance should not be complicated.',
+  body: 'Most fleets manage compliance across spreadsheets, inboxes, paper files and the memory of a few people. The same problems come up again and again.',
+  items: [
+    { title: 'Disconnected vehicle and driver records', body: 'Registers live in separate spreadsheets that never quite agree.' },
+    { title: 'Missed licensing and insurance renewals', body: 'Expiry dates are found after the vehicle is already non-compliant.' },
+    { title: 'Unidentified traffic fines', body: 'Notices arrive late, are filed in the wrong place, or are never followed up.' },
+    { title: 'Fines attributed to the wrong driver', body: 'Nobody can say with confidence who was driving on the day of the offence.' },
+    { title: 'Poor visibility of outstanding obligations', body: 'Management cannot see what is owed, to whom, and in which currency.' },
+    { title: 'Disorganised claims documentation', body: 'Accident evidence and claim correspondence are scattered across people and devices.' },
+    { title: 'Limited management reporting', body: 'Reports are assembled by hand, late, and rarely by department or branch.' },
+    { title: 'Time-consuming manual processes', body: 'Skilled staff spend their week chasing documents instead of managing risk.' },
+  ],
+};
+
+export const SOLUTION = {
+  title: 'One platform. Complete fleet compliance visibility.',
+  body: 'CHENGETA Compliance brings your vehicles, drivers, compliance records, traffic fines, claims and the money behind them into one controlled system. Every record carries its evidence and verification state, every change is audited, and every team sees the same picture, limited to what their role allows.',
+};
+
+export interface CoreCapability {
+  icon: LucideIcon;
+  title: string;
+  points: string[];
+  /** Where to read more on the website. */
+  to?: string;
+}
+
+/** The six product capabilities, as described in the approved brief. Every point is built in the application; see FEATURE_STATUS for the few that are not. */
+export const CORE_CAPABILITIES: CoreCapability[] = [
+  { icon: Car, title: 'Fleet & Digital Vehicle Management', points: ['Centralised vehicle records', 'Digital vehicle files and documents', 'Compliance status per vehicle', 'Vehicle and assignment history'] },
+  { icon: IdCard, title: 'Driver Management & Intelligence', points: ['Driver profiles and licences', 'Driver-to-vehicle assignment history', 'Driver compliance records', 'Fine attribution and repeat-offence review'] },
+  { icon: Ticket, title: 'Traffic Fines & PayMyFines Management Centre', points: ['Centralised traffic fine records', 'Driver attribution from historical assignments', 'Verification, disputes and bulk workflows', 'Payment and receipt tracking'], to: '/paymyfines' },
+  { icon: ClipboardCheck, title: 'Compliance Management', points: ['Insurance, licensing and tolling records', 'Inspection and certificate records', 'Expiry monitoring and renewal reminders', 'Full compliance history'] },
+  { icon: ShieldCheck, title: 'Claims Management', points: ['Accident and incident reporting', 'Evidence and document management', 'Insurance claim submissions and status', 'Settlement tracking'] },
+  { icon: Gauge, title: 'Fleet Financial & Executive Intelligence', points: ['Fine expenditure and compliance exposure', 'Claims costs and financial summaries', 'Department and branch reporting', 'Executive dashboards'] },
+];
+
+export const WHY = [
+  { title: 'Centralised fleet compliance', body: 'Vehicles, drivers, documents and obligations in one register instead of many.' },
+  { title: 'Historical driver-fine attribution', body: 'Fines are matched to the driver assigned at the time of the offence, with the evidence shown.' },
+  { title: 'Fleet-wide traffic fines visibility', body: 'Outstanding, disputed and paid fines across the fleet, by driver, vehicle and branch.' },
+  { title: 'Structured compliance records', body: 'Each requirement has its document, verification state and history.' },
+  { title: 'Automated reminders', body: 'Renewal alerts and reminder rules driven by real expiry dates.' },
+  { title: 'Claims management', body: 'Incidents, evidence, submissions and settlements tracked against the vehicle.' },
+  { title: 'Financial visibility', body: 'Obligations and spending by currency, department and branch. Currencies are never added together without a recorded rate.' },
+  { title: 'Role-based access and audit trails', body: 'Every user sees what their role allows, and every change is recorded in an audit trail ordinary users cannot edit.' },
+];
+
+export const FINAL_CTA = { title: 'Your fleet. Your compliance. Your control.', primary: 'Start Your 14-Day Free Trial', secondary: 'Contact Our Team' };
+
+/** Security statements: capabilities that exist, no certifications claimed. */
+export const SECURITY_POINTS = [
+  { title: 'Role-based access control', body: 'Administrator, compliance, fleet, finance, operations, auditor and custom roles, enforced by the server on every request.' },
+  { title: 'Organisation-level data separation', body: 'Each organisation’s data is isolated. Changing a link or record number never reveals another organisation’s information.' },
+  { title: 'Audit trails', body: 'Changes, approvals and access are recorded in an audit trail that ordinary users cannot edit or delete.' },
+  { title: 'Secure authentication', body: 'Signed sessions, account lockout and two-step verification for CHENGETA staff.' },
+  { title: 'Controlled permissions', body: 'CHENGETA support sees nothing in your account unless your administrator grants time-limited access, and that access is logged.' },
+  { title: 'Secure document handling', body: 'Documents are stored privately and opened through short-lived links, never public addresses.' },
+];
+
+export const PAYMYFINES_STEPS = [
+  { title: 'Capture or import', body: 'Traffic fines are captured or imported through supported channels: manual entry, CSV import, or an authorised provider connection where one exists.' },
+  { title: 'Identify the vehicle', body: 'The platform matches the registration on the notice to a vehicle in your register.' },
+  { title: 'Find the driver at the time', body: 'Historical vehicle assignment records identify who was assigned to the vehicle at the date and time of the offence.' },
+  { title: 'Show the attribution status', body: 'Each notice is marked matched, ambiguous, unassigned or requiring review, with the reason and the evidence used.' },
+  { title: 'Verify', body: 'Authorised staff verify the notice and the attribution. Unverified or ambiguous records are not acted on automatically.' },
+  { title: 'Manage eligible fines', body: 'Eligible fines are handled through supported payment workflows: the official channel or an authorised provider. CHENGETA never holds the money.' },
+  { title: 'Record and verify receipts', body: 'Receipts are recorded against each fine and verified before the payment is treated as complete.' },
+  { title: 'Update histories', body: 'Vehicle and driver compliance histories are updated, and reports reflect the change.' },
+];
+
+export const PAYMYFINES_PRINCIPLES = [
+  'Driver attribution is based on the assignment evidence available. Where the evidence is missing or overlaps, the platform says so.',
+  'A fine does not by itself establish that a driver is guilty of the offence. Drivers can be asked to confirm or dispute an attribution.',
+  'Unverified or ambiguous records require review by an authorised person before anything is charged or paid.',
+  'A payment is recorded as complete only after the required receipt verification.',
+  'Connections to fine providers depend on authorised access and their availability. None is shown as live until it is.',
+  'CHENGETA is not a traffic authority, does not issue or cancel fines, and does not hold customer fine-payment funds.',
+];
 
 export const OVERVIEW = {
   title: 'Compliance and the money behind it, in one place',
@@ -64,9 +146,10 @@ export const NOT_LIVE: { title: string; body: string }[] = [
 ];
 
 export const STEPS = [
-  { title: 'Register your organisation', body: 'Tell us who you are and confirm your email address. Your 14-day free trial starts the moment you confirm.' },
-  { title: 'Add your fleet and compliance information', body: 'Import vehicles and drivers from CSV, invite your team and capture the licences, policies and permits you already hold.' },
-  { title: 'Monitor and manage from one dashboard', body: 'See what is compliant, what is expiring and what needs approval, and act before a vehicle falls out of compliance.' },
+  { title: 'Register your organisation', body: 'Tell us who you are and confirm your email address. Your 14-day free trial starts when you confirm.' },
+  { title: 'Add your vehicles and drivers', body: 'Import vehicles and drivers from CSV, record who drives what, and invite your team with the right roles.' },
+  { title: 'Manage compliance and monitor obligations', body: 'Capture licences, policies, permits, fines and claims, and see what is outstanding before it becomes a problem.' },
+  { title: 'Review, resolve and stay in control', body: 'Use reports and dashboards to resolve issues and keep fleet-wide visibility, by department and branch.' },
 ];
 
 export const INDUSTRY_LIST = [

@@ -163,3 +163,9 @@ export function shortCodeFor(legalName: string): string {
   if (code.length < 2) code = (words[0] ?? '').slice(0, 3);
   return code.length >= 2 ? code : 'ORG';
 }
+
+/**
+ * Version of the terms of use and privacy notice accepted at registration.
+ * Change it when the published legal pages change, so each acceptance records what was agreed.
+ */
+export const TERMS_VERSION = '2026-12-draft';

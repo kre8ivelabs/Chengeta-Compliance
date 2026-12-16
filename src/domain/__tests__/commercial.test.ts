@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PlanConfig } from '../../types/commercial';
 import type { ApprovalRecord, Beneficiary, FeeScheduleEntry, Obligation, PaymentProvider } from '../../types/payments';
-import { DEFAULT_PLANS, annualPrice, capacityMessage, downgradeBlockers, effectiveTerms, formatPlanPrice, subscriptionCharge } from '../entitlements';
+import { DEFAULT_PLANS, annualPrice, capacityMessage, downgradeBlockers, effectiveTerms, formatPlanPrice, priceLockFor, subscriptionCharge } from '../entitlements';
 import { approvalBlocker, approvalsRequired, defaultApprovalPolicy } from '../payments/approval';
 import { summariseArrears } from '../payments/arrears';
 import { ledgerBalances, reversalOf } from '../payments/ledger';
@@ -19,22 +19,24 @@ describe('subscription pricing', () => {
   it('charges the monthly plan price within the included vehicles', () => {
     const c = subscriptionCharge(plan('starter'), null, 'monthly', { vehicles: 10, users: 3 }, settings);
     expect(c.priced).toBe(true);
-    expect(c.totalMinor).toBe(4900);
+    expect(c.totalMinor).toBe(5900);
     expect(c.lines).toHaveLength(1);
   });
   it('adds additional vehicles at the configured rate', () => {
     const c = subscriptionCharge(plan('starter'), null, 'monthly', { vehicles: 14, users: 3 }, settings);
-    expect(c.totalMinor).toBe(4900 + 4 * 300);
+    expect(c.totalMinor).toBe(5900 + 4 * 350);
     const pro = subscriptionCharge(plan('professional'), null, 'monthly', { vehicles: 32, users: 3 }, settings);
-    expect(pro.totalMinor).toBe(11900 + 2 * 250);
+    expect(pro.totalMinor).toBe(14900 + 2 * 300);
     const bus = subscriptionCharge(plan('business'), null, 'monthly', { vehicles: 101, users: 3 }, settings);
-    expect(bus.totalMinor).toBe(24900 + 200);
+    expect(bus.totalMinor).toBe(34900 + 250);
   });
   it('applies the configurable annual discount to the plan price only', () => {
-    expect(annualPrice(plan('starter'), 10)).toBe(Math.round(4900 * 12 * 0.9));
-    expect(annualPrice(plan('starter'), 0)).toBe(4900 * 12);
+    expect(annualPrice(plan('starter'), 10)).toBe(63720);
+    expect(annualPrice(plan('professional'), 10)).toBe(160920);
+    expect(annualPrice(plan('business'), 10)).toBe(376920);
+    expect(annualPrice(plan('starter'), 0)).toBe(5900 * 12);
     const c = subscriptionCharge(plan('starter'), null, 'annual', { vehicles: 11, users: 1 }, settings);
-    expect(c.totalMinor).toBe(Math.round(4900 * 12 * 0.9) + 300 * 12);
+    expect(c.totalMinor).toBe(63720 + 350 * 12);
   });
   it('does not price a custom-agreement plan without agreed terms', () => {
     const e = plan('enterprise');
@@ -204,5 +206,22 @@ describe('fleet import', () => {
     const csv = 'fleet_number,registration,make,model,year,vehicle_type,department\nHT-1,ABC 1234,Volvo,FH,2020,Truck,Ops\nHT-2,ABC 1234,Volvo,FH,2020,Truck,Ops\nHT-3,XYZ 9999,Volvo,FH,2020,Truck,Ops';
     const r = parseVehicleImport(csv, [{ fleetNumber: 'HT-3', registration: 'QQQ 1111' } as never], { enabledTypes: ['Truck'], currentYear: 2026 });
     expect(r.counts).toMatchObject({ valid: 1, duplicate: 2 });
+  });
+});
+
+describe('agreed prices', () => {
+  it('a locked subscription keeps its agreed price after a catalogue change; agreements still take precedence', () => {
+    const lock = priceLockFor(plan('professional'), 'Price agreed at activation (INV-1)', new Date(NOW));
+    const repriced = { ...plan('professional'), monthlyPriceMinor: 19900, additionalVehicleMinor: 400, version: 3 };
+    const usage = { vehicles: 32, users: 3 };
+    expect(subscriptionCharge(repriced, null, 'monthly', usage, settings).totalMinor).toBe(19900 + 2 * 400);
+    const locked = subscriptionCharge(repriced, null, 'monthly', usage, settings, lock);
+    expect(locked.totalMinor).toBe(14900 + 2 * 300);
+    expect(locked.lines[0]!.description).toMatch(/agreed price \(pricing version \d+\)/);
+    // The annual price comes from the locked monthly price, less the discount once.
+    expect(subscriptionCharge(repriced, null, 'annual', { vehicles: 1, users: 1 }, settings, lock).totalMinor).toBe(160920);
+    // Custom terms win over a lock.
+    const terms = { agreementReference: 'ENT-9', monthlyPriceMinor: 12000, annualPriceMinor: null, includedVehicles: 30, includedUsers: 15, additionalVehicleMinor: 200, discountPercent: 0, agreedBy: 'x', agreedAt: NOW };
+    expect(effectiveTerms(repriced, terms, lock).monthlyPriceMinor).toBe(12000);
   });
 });

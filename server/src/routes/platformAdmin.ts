@@ -9,7 +9,7 @@ import { newToken, sha256 } from '../security.ts';
 import { parse, uuid } from '../validation.ts';
 import { nextNumber, serial } from '../payments/engine.ts';
 import { platformAudit, requirePlatform, requireReason } from '../platform.ts';
-import { balanceOf, commercialSettings, effectiveModules, invoiceDto, planDto, postLedgerCredit, settingsDto, subEvent, syncSubscription, usageOf } from '../commercial.ts';
+import { balanceOf, commercialSettings, effectiveModules, invoiceDto, isPaidStatus, planDto, planLock, postLedgerCredit, settingsDto, subEvent, syncSubscription, usageOf } from '../commercial.ts';
 import { loadSettings } from '../evaluation.ts';
 import { loadTickets, STAFF_TRANSITIONS, TICKET_STATUS_LABEL, ticketEvent } from '../support.ts';
 import { queueEmail } from '../email.ts';
@@ -19,6 +19,7 @@ import { addPeriod, ALL_MODULES } from '../../../src/domain/entitlements.ts';
 import { LEGACY_MODULE_MAP, isModuleId, normaliseModules } from '../../../src/domain/modules.ts';
 import { writeAccessAudit } from '../access/audit.ts';
 import { getOrganisationEntitlements } from '../access/entitlements.ts';
+import { TIERED_FEATURES, type FeatureId } from '../../../src/domain/access.ts';
 import { runTrialReminders } from '../trial.ts';
 import { PLATFORM_ROLE_LABEL, PLATFORM_ROLE_PERMISSIONS, PLATFORM_ROLES, isPlatformStaffRole, platformRoleHas } from '../../../src/domain/platformPermissions.ts';
 import type { BillingPeriod, ModuleKey, PlatformAuditEntry, PlatformOrganisationRow, PlatformOverview, SupportAccessRequest, SupportGrant, SystemHealthCheck, TicketStatus } from '../../../src/types/commercial.ts';
@@ -276,7 +277,7 @@ export function platformAdminRoutes(db: Db, env: Env): Router {
           const to = await tx.plan.findUnique({ where: { code: body.planCode } });
           if (!to) throw invalid('Unknown plan.');
           if (to.customAgreement && !sub.customTerms) throw conflict(`Record the custom terms before moving the organisation to ${to.name}.`);
-          await tx.subscription.update({ where: { id: sub.id }, data: { planId: to.id, ...(body.billingPeriod ? { billingPeriod: body.billingPeriod } : {}), scheduledChange: null as unknown as Prisma.InputJsonValue, version: { increment: 1 } } });
+          await tx.subscription.update({ where: { id: sub.id }, data: { planId: to.id, ...(isPaidStatus(sub.status) && !to.customAgreement ? { priceLock: planLock(to, `Plan changed to ${to.name} by CHENGETA (${a.name}).`) } : {}), ...(body.billingPeriod ? { billingPeriod: body.billingPeriod } : {}), scheduledChange: null as unknown as Prisma.InputJsonValue, version: { increment: 1 } } });
           summary = `Changed the plan from ${sub.plan.name} to ${to.name}${body.billingPeriod ? ` (${body.billingPeriod})` : ''}`;
           break;
         }
@@ -309,7 +310,7 @@ export function platformAdminRoutes(db: Db, env: Env): Router {
           const unpaid = await tx.subscriptionInvoice.count({ where: { organisationId: id, status: { in: ['overdue'] } } });
           if (unpaid) throw conflict('Overdue invoices must be paid (and confirmed) or voided before the subscription is reinstated.');
           const start = new Date();
-          await tx.subscription.update({ where: { id: sub.id }, data: { status: 'active', currentPeriodStart: start, currentPeriodEnd: new Date(addPeriod(start.toISOString(), sub.billingPeriod as BillingPeriod)), cancelAtPeriodEnd: false, version: { increment: 1 } } });
+          await tx.subscription.update({ where: { id: sub.id }, data: { status: 'active', ...(sub.priceLock || sub.plan.customAgreement ? {} : { priceLock: planLock(sub.plan, 'Reinstated at the current price.') }), currentPeriodStart: start, currentPeriodEnd: new Date(addPeriod(start.toISOString(), sub.billingPeriod as BillingPeriod)), cancelAtPeriodEnd: false, version: { increment: 1 } } });
           summary = 'Reinstated the subscription';
           break;
         }
@@ -380,6 +381,10 @@ export function platformAdminRoutes(db: Db, env: Env): Router {
     restrictions: z.array(z.string().trim().min(1).max(120)).max(10),
     trialDays: z.number().int().min(0).max(90),
     active: z.boolean(),
+    /** One-off onboarding fee. Omitted: unchanged. */
+    onboardingFeeMinor: minorOrNull.optional(),
+    /** Tiered features (Plan.planFeatures). Omitted: unchanged. */
+    features: z.array(z.enum(TIERED_FEATURES as unknown as [FeatureId, ...FeatureId[]])).max(20).optional(),
     reason,
   });
 
@@ -392,13 +397,13 @@ export function platformAdminRoutes(db: Db, env: Env): Router {
       const p = await tx.plan.findUnique({ where: { code: String(req.params.code) } });
       if (!p) throw notFound('Plan');
       if (p.customAgreement && (body.monthlyPriceMinor !== null || body.annualPriceMinor !== null)) throw invalid('Custom-agreement plans are priced per customer under their terms, not on the plan.');
-      const next = { name: body.name, description: body.description, priceMinor: body.monthlyPriceMinor, annualPriceMinor: body.annualPriceMinor, maxVehicles: body.includedVehicles, maxUsers: body.includedUsers, additionalVehicleMinor: body.additionalVehicleMinor, features: body.modules, restrictions: body.restrictions, trialDays: body.trialDays, active: body.active };
+      const next = { name: body.name, description: body.description, priceMinor: body.monthlyPriceMinor, annualPriceMinor: body.annualPriceMinor, maxVehicles: body.includedVehicles, maxUsers: body.includedUsers, additionalVehicleMinor: body.additionalVehicleMinor, features: body.modules, restrictions: body.restrictions, trialDays: body.trialDays, active: body.active, onboardingFeeMinor: body.onboardingFeeMinor === undefined ? p.onboardingFeeMinor : body.onboardingFeeMinor, planFeatures: body.features === undefined ? p.planFeatures : [...new Set(body.features)] };
       const changes = (Object.keys(next) as (keyof typeof next)[]).filter((k) => JSON.stringify(p[k]) !== JSON.stringify(next[k])).map((k) => ({ field: k, from: JSON.stringify(p[k]), to: JSON.stringify(next[k]) }));
       if (!changes.length) throw invalid('Nothing has changed.');
       const updated = await tx.plan.update({ where: { id: p.id }, data: { ...next, currency: p.currency ?? 'USD', version: { increment: 1 }, updatedBy: a.name } });
       await tx.pricingChange.create({ data: { actorId: a.userId, actor: a.name, subject: `Plan ${p.name}`, version: updated.version, changes: changes as unknown as Prisma.InputJsonValue, reason: why } });
       await platformAudit(tx, a, 'pricing_changed', null, `Changed plan ${p.name} (version ${updated.version}): ${changes.map((c) => c.field).join(', ')}. Reason: ${why}`);
-      if (changes.some((c) => c.field === 'features')) await writeAccessAudit(tx, req, { action: 'plan_entitlements_changed', resourceType: 'plan', resourceId: p.code, before: { modules: p.features }, after: { modules: next.features }, reason: why });
+      if (changes.some((c) => c.field === 'features' || c.field === 'planFeatures')) await writeAccessAudit(tx, req, { action: 'plan_entitlements_changed', resourceType: 'plan', resourceId: p.code, before: { modules: p.features, planFeatures: p.planFeatures }, after: { modules: next.features, planFeatures: next.planFeatures }, reason: why });
       return updated;
     });
     res.json({ data: planDto(plan) });
@@ -464,7 +469,7 @@ export function platformAdminRoutes(db: Db, env: Env): Router {
       if (full && sub && inv.kind === 'subscription' && inv.periodStart === null && (sub.status === 'trialing' || sub.status === 'expired')) {
         const start = new Date();
         const end = new Date(addPeriod(start.toISOString(), sub.billingPeriod as BillingPeriod));
-        await tx.subscription.update({ where: { id: sub.id }, data: { status: 'active', trialEndsAt: null, currentPeriodStart: start, currentPeriodEnd: end, version: { increment: 1 } } });
+        await tx.subscription.update({ where: { id: sub.id }, data: { status: 'active', trialEndsAt: null, ...(sub.plan.customAgreement ? {} : { priceLock: planLock(sub.plan, `Price agreed at activation (${inv.number}).`) }), currentPeriodStart: start, currentPeriodEnd: end, version: { increment: 1 } } });
         await subEvent(tx, inv.organisationId, `CHENGETA (${a.name})`, 'activated', `Payment of ${inv.number} confirmed. ${sub.plan.name} subscription active until ${end.toISOString().slice(0, 10)}.`);
         activated = true;
       } else await subEvent(tx, inv.organisationId, `CHENGETA (${a.name})`, 'payment_confirmed', `Payment ${body.reference} of ${inv.currency} ${(amountMinor / 100).toFixed(2)} confirmed against ${inv.number}.`);

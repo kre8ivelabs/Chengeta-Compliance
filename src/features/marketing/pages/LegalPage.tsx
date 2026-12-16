@@ -10,7 +10,7 @@ function Clause({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="border-t border-line pt-6">
       <h2 className="text-lg font-medium text-ink">{title}</h2>
-      <div className="mt-2 space-y-3 text-sm leading-relaxed text-ink-secondary">{children}</div>
+      <div className="mt-2 space-y-3 text-sm leading-relaxed text-ink-subtle">{children}</div>
     </section>
   );
 }

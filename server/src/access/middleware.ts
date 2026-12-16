@@ -5,9 +5,10 @@ import { requirePermission as checkPermission, tenantOf } from '../context.ts';
 import { requirePlatform } from '../platform.ts';
 import { assertWritable } from '../commercial.ts';
 import { forbidden, notFound } from '../errors.ts';
-import { entitlementsFor, validateSubscriptionAccess } from './entitlements.ts';
+import { entitlementsFor, validateFeatureAccess, validateSubscriptionAccess } from './entitlements.ts';
 import { writeAccessAudit } from './audit.ts';
 import { FEATURES, type FeatureId } from '../../../src/domain/access.ts';
+const FEATURES_MODULE = (f: FeatureId) => FEATURES[f];
 import { moduleForPath, type ModuleId } from '../../../src/domain/modules.ts';
 import { MODULE_READ_PERMISSION, type Permission } from '../../../src/domain/permissions.ts';
 import type { PlatformPermission } from '../../../src/domain/platformPermissions.ts';
@@ -61,8 +62,23 @@ export function requireModuleEntitlement(db: Db, module: ModuleId, operation?: O
   };
 }
 
-export function requireFeatureEntitlement(db: Db, feature: FeatureId) {
-  return requireModuleEntitlement(db, FEATURES[feature]);
+/** Throws unless the plan includes the feature and its module allows the operation. */
+export async function enforceFeature(db: Db, req: Request, feature: FeatureId, op: Operation): Promise<void> {
+  const t = tenantOf(req);
+  const e = await entitlementsFor(db, req, t.orgId);
+  if (op === 'write' && e.states[FEATURES_MODULE(feature)] === 'read_only') await assertWritable(db, t.orgId);
+  validateFeatureAccess(e, feature, op);
+}
+
+export function requireFeatureEntitlement(db: Db, feature: FeatureId, operation?: Operation) {
+  return async (req: Request, _res: Response, next: NextFunction) => {
+    try {
+      await enforceFeature(db, req, feature, operation ?? operationOf(req));
+      next();
+    } catch (err) {
+      next(err);
+    }
+  };
 }
 
 export function requirePermission(permission: Permission) {

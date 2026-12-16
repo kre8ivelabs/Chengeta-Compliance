@@ -49,7 +49,7 @@ export function AuthLayout({ title, subtitle, children }: AuthLayoutProps) {
           <div className="flex w-full justify-end">
             <div className="flex items-center gap-2.5">
               <Logo showProduct={false} />
-              <span className="border-l border-line pl-2.5 text-[0.625rem] font-medium uppercase tracking-[0.18em] text-ink-secondary">
+              <span className="border-l border-line pl-2.5 text-[0.625rem] font-medium uppercase tracking-[0.18em] text-ink-subtle">
                 Technologies
               </span>
             </div>
@@ -66,13 +66,13 @@ export function AuthLayout({ title, subtitle, children }: AuthLayoutProps) {
               <span className="text-[0.6875rem] font-semibold tracking-[0.28em] text-brand-deep">{env.tagline}</span>
               <span className="h-px flex-1 bg-brand-200" />
             </div>
-            <p className="mx-auto mt-4 max-w-md text-xs leading-relaxed text-ink-secondary">
+            <p className="mx-auto mt-4 max-w-md text-xs leading-relaxed text-ink-subtle">
               One workspace for your fleet’s licences, insurance, roadworthiness, permits, tolls and documents — with expiry
               monitoring, renewal reminders and auditable compliance histories.
             </p>
           </div>
 
-          <p className="flex items-center gap-1.5 text-[0.6875rem] text-ink-muted">
+          <p className="flex items-center gap-1.5 text-[0.6875rem] text-ink-subtle">
             <ShieldCheck className="h-3.5 w-3.5" aria-hidden />
             Compliance record management. Not a government registration service.
             {isDemonstrationMode && <span className="ml-1 font-medium text-warning-text">· Demonstration environment</span>}

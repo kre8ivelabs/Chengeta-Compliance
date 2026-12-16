@@ -1,4 +1,5 @@
 import type { Db } from './db.ts';
+import type { Prisma } from '../generated/client.ts';
 import { DEFAULT_PLANS } from '../../src/domain/entitlements.ts';
 
 /**
@@ -25,6 +26,9 @@ export async function ensurePlans(db: Db): Promise<void> {
         customAgreement: p.customAgreement,
         features: [...p.modules],
         restrictions: p.restrictions,
+        onboardingFeeMinor: p.onboardingFeeMinor,
+        planFeatures: [...p.features],
+        highlights: p.highlights as unknown as Prisma.InputJsonValue,
         trialDays: p.trialDays,
         version: p.version,
       },

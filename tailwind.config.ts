@@ -31,6 +31,8 @@ export default {
         ink: {
           DEFAULT: '#172B45',
           secondary: '#64748B',
+          /** Body text on the public website: #64748B is 4.47:1 on #F5F8FC, below WCAG AA. */
+          subtle: '#5B6B80',
           muted: '#94A3B8',
         },
         line: {

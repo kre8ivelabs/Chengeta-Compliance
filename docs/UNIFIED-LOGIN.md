@@ -7,12 +7,12 @@ browser are ignored.
 
 | Account type | Source | Workspace | Second factor |
 |---|---|---|---|
-| CHENGETA Super Admin / Owner | `platformRole = super_admin` | `/platform` | Required |
-| Platform Operations | `operations_admin` | `/platform` | Required |
-| Platform Developer | `developer` | `/platform` | Required |
-| Platform Finance | `finance_admin` | `/platform` | Required |
-| Platform Support | `support_officer` | `/platform` | Required |
-| Platform Auditor | `auditor` | `/platform` | Required |
+| CHENGETA Super Admin / Owner | `platformRole = super_admin` | `/control-centre` | Required |
+| Platform Operations | `operations_admin` | `/control-centre` | Required |
+| Platform Developer | `developer` | `/control-centre` | Required |
+| Platform Finance | `finance_admin` | `/control-centre` | Required |
+| Platform Support | `support_officer` | `/control-centre` | Required |
+| Platform Auditor | `auditor` | `/control-centre` | Required |
 | Customer Organisation Administrator | `organisation_admin` membership | `/dashboard` | Optional |
 | Customer Organisation Employee | any other membership | `/dashboard` | Optional |
 
@@ -20,7 +20,10 @@ browser are ignored.
 `accountType`, `workspace` and `mfa`. The web app picks the landing screen
 from `workspace`; every `/platform` API route checks its platform permission
 independently, so typing a URL changes nothing. Readable paths such as
-`/platform/staff` or `/platform/security` open the matching section.
+`/control-centre/staff` or `/control-centre/security` open the matching section.
+The Control Centre was at `/platform` in the web app until December 2026; old
+`/platform?tab=…` and `/platform/<section>` links redirect there, and `/platform`
+is now the public platform overview. API paths (`/api/v1/platform/…`) are unchanged.
 
 ## Sign-in
 

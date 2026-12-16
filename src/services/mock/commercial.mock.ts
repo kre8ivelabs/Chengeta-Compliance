@@ -328,6 +328,7 @@ export const mockRegistrationService = {
     if (o.shortName && !slugOk(o.shortName.trim().toUpperCase())) errors['organisation.shortName'] = ['Use 2–4 letters or digits.'];
     if (!EMAIL.test(o.email)) errors['organisation.email'] = ['Enter a valid email address.'];
     if (!EMAIL.test(a.email)) errors['administrator.email'] = ['Enter a valid email address.'];
+    if (input.acceptedTerms !== true) errors.acceptedTerms = ['Accept the terms of use and privacy notice to register.'];
     if (a.password.length < 12) errors['administrator.password'] = ['Use at least 12 characters.'];
     if (!a.firstName.trim() || !a.lastName.trim()) errors['administrator.firstName'] = ['Enter the administrator’s name.'];
     const email = a.email.trim().toLowerCase();

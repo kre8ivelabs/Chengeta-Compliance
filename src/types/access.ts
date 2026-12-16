@@ -1,4 +1,4 @@
-import type { AccessMode, ModuleState } from '../domain/access';
+import type { AccessMode, FeatureId, ModuleState } from '../domain/access';
 import type { ModuleCategory, ModuleId } from '../domain/modules';
 import type { Permission, PermissionKind } from '../domain/permissions';
 import type { OrganisationRole } from './auth';
@@ -17,6 +17,8 @@ export interface AccessProfile {
   modules: Record<ModuleId, ModuleState>;
   restrictions: string[];
   exportsAllowed: boolean;
+  /** Features available on the plan (Professional and above add the tiered PayMyFines features). */
+  features: FeatureId[];
   supportAccess: boolean;
 }
 

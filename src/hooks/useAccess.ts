@@ -66,8 +66,12 @@ export function useModuleEntitlement(module: ModuleId): ModuleEntitlement {
   return { state, available, readOnly: state === 'read_only', canOpen: available && (!read || !!profile.data?.permissions.includes(read)) };
 }
 
+/** A feature: its module, and for tiered features (PayMyFines workflows) the plan must include it. */
 export function useFeatureEntitlement(feature: FeatureId): ModuleEntitlement {
-  return useModuleEntitlement(FEATURES[feature]);
+  const m = useModuleEntitlement(FEATURES[feature]);
+  const profile = useAccessProfile();
+  const inPlan = !profile.data?.features || profile.data.features.includes(feature);
+  return { ...m, available: m.available && inPlan, canOpen: m.canOpen && inPlan };
 }
 
 // ---- Roles and access administration ----

@@ -31,7 +31,7 @@ import { assignmentLikes, onAssignmentsChanged } from './assignments.mock';
 import { demoFineNotices } from './data/fines';
 import { mockDelay } from './delay';
 import { currentActor, getDataset, newId, recordAudit, requirePermission } from './db';
-import { assertModule } from './platformStore';
+import { assertFeature, assertModule } from './platformStore';
 
 interface Store {
   notices: FineNoticeDetail[];
@@ -405,6 +405,7 @@ const mockFineServiceCore = {
   },
 
   async verify(orgId: string, id: string, body: { amountVerified: boolean; driverId?: string | null; note?: string }): Promise<FineNoticeView> {
+    assertFeature(orgId, 'fine_verification_disputes', 'write');
     assertModule(orgId, 'traffic_fines');
     requirePermission('fines.verify');
     const n = find(orgId, id);
@@ -438,6 +439,7 @@ const mockFineServiceCore = {
 
   /** Starts the official-portal handoff. The same key always returns the same attempt. */
   async startPayment(orgId: string, id: string, idempotencyKey: string): Promise<FinePaymentHandoff> {
+    assertFeature(orgId, 'fine_portal_handoff', 'write');
     assertModule(orgId, 'traffic_fines');
     requirePermission('fines.payment.initiate');
     if (!/^[A-Za-z0-9_-]{16,128}$/.test(idempotencyKey)) invalid('Send an Idempotency-Key header (16 to 128 letters, digits, - or _).');
@@ -446,6 +448,7 @@ const mockFineServiceCore = {
 
   /** Bulk selection: one handoff per notice with the same checks. Nothing becomes paid here. */
   async startBulkPayment(orgId: string, noticeIds: string[], idempotencyKey: string): Promise<BulkPaymentResult> {
+    assertFeature(orgId, 'fine_bulk_processing', 'write');
     assertModule(orgId, 'traffic_fines');
     requirePermission('fines.payment.initiate');
     if (!/^[A-Za-z0-9_-]{16,128}$/.test(idempotencyKey)) invalid('Send an Idempotency-Key header (16 to 128 letters, digits, - or _).');
@@ -471,6 +474,7 @@ const mockFineServiceCore = {
 
   // ---------------- Driver attribution ----------------
   async decideAttribution(orgId: string, id: string, body: FineAttributionAction): Promise<FineNoticeDetail> {
+    assertFeature(orgId, 'fine_driver_attribution', 'write');
     assertModule(orgId, 'traffic_fines');
     requirePermission('fines.attribution.manage');
     if ((body.reason?.trim() ?? '').length < 5) invalid('Give the reason (at least 5 characters).', { reason: ['At least 5 characters.'] });
@@ -480,6 +484,7 @@ const mockFineServiceCore = {
   },
 
   async rematchAll(orgId: string): Promise<{ checked: number; changed: number }> {
+    assertFeature(orgId, 'fine_driver_attribution', 'write');
     assertModule(orgId, 'traffic_fines');
     requirePermission('fines.attribution.manage');
     const rows = store(orgId).notices.filter((n) => !isManualAttribution(n.attribution.method));
@@ -494,6 +499,7 @@ const mockFineServiceCore = {
   },
 
   async attributionRequests(orgId: string, status?: string): Promise<FineAttributionRequestView[]> {
+    assertFeature(orgId, 'fine_driver_attribution', 'read');
     assertModule(orgId, 'traffic_fines');
     const me = currentActor().name;
     return mockDelay(
@@ -507,6 +513,7 @@ const mockFineServiceCore = {
   },
 
   async requestAttribution(orgId: string, id: string, body: { kind: 'correction' | 'identification'; proposedDriverId?: string | null; reason: string }): Promise<FineAttributionRequestView> {
+    assertFeature(orgId, 'fine_driver_attribution', 'write');
     assertModule(orgId, 'traffic_fines');
     requirePermission('fines.attribution.request');
     if (body.reason.trim().length < 10) invalid('Explain the request (at least 10 characters).', { reason: ['At least 10 characters.'] });
@@ -522,6 +529,7 @@ const mockFineServiceCore = {
   },
 
   async decideAttributionRequest(orgId: string, requestId: string, body: { decision: 'accepted' | 'rejected'; driverId?: string | null; reason: string }): Promise<FineNoticeDetail> {
+    assertFeature(orgId, 'fine_driver_attribution', 'write');
     assertModule(orgId, 'traffic_fines');
     requirePermission('fines.attribution.manage');
     if (body.reason.trim().length < 5) invalid('Give the reason (at least 5 characters).', { reason: ['At least 5 characters.'] });
@@ -540,6 +548,7 @@ const mockFineServiceCore = {
   },
 
   async withdrawAttributionRequest(orgId: string, requestId: string): Promise<void> {
+    assertFeature(orgId, 'fine_driver_attribution', 'write');
     assertModule(orgId, 'traffic_fines');
     requirePermission('fines.attribution.request');
     const n = store(orgId).notices.find((x) => x.attributionRequests.some((r) => r.id === requestId)) ?? notFound('Request');
@@ -552,6 +561,7 @@ const mockFineServiceCore = {
   },
 
   async driverFines(orgId: string, driverId: string): Promise<DriverFinesView> {
+    assertFeature(orgId, 'fine_driver_attribution', 'read');
     assertModule(orgId, 'traffic_fines');
     const name = driverLabel(orgId, driverId) ?? notFound('Driver');
     const rows = store(orgId).notices.filter((n) => n.driverId === driverId || (!n.driverId && n.attribution.suggestedDriverId === driverId)).map((n) => refresh(orgId, n));
@@ -620,6 +630,7 @@ function handoff(orgId: string, id: string, idempotencyKey: string): FinePayment
 const mockFineServiceRest = {
 
   async setAttemptStatus(orgId: string, attemptId: string, status: 'awaiting_receipt' | 'failed' | 'cancelled', note?: string): Promise<FineNoticeView> {
+    assertFeature(orgId, 'fine_portal_handoff', 'write');
     assertModule(orgId, 'traffic_fines');
     requirePermission('fines.payment.initiate');
     const n = store(orgId).notices.find((x) => x.attempts.some((a) => a.id === attemptId)) ?? notFound('Payment attempt');
@@ -637,6 +648,7 @@ const mockFineServiceRest = {
   },
 
   async recordReceipt(orgId: string, id: string, body: { receiptNumber: string; amount: { amount: number; currency: Currency }; paidAt: string; documentId?: string; attemptId?: string }): Promise<{ id: string; status: 'pending_verification' }> {
+    assertFeature(orgId, 'fine_verification_disputes', 'write');
     assertModule(orgId, 'traffic_fines');
     requirePermission('fines.payment.initiate');
     const n = find(orgId, id);
@@ -660,6 +672,7 @@ const mockFineServiceRest = {
   },
 
   async reviewReceipt(orgId: string, receiptId: string, decision: 'verified' | 'rejected', reason?: string): Promise<FineNoticeView> {
+    assertFeature(orgId, 'fine_verification_disputes', 'write');
     assertModule(orgId, 'traffic_fines');
     requirePermission('fines.payment.verify');
     const n = store(orgId).notices.find((x) => x.payments.some((p) => p.id === receiptId)) ?? notFound('Receipt');
@@ -690,6 +703,7 @@ const mockFineServiceRest = {
   },
 
   async openDispute(orgId: string, id: string, reason: string, officialReference?: string): Promise<FineNoticeDetail> {
+    assertFeature(orgId, 'fine_verification_disputes', 'write');
     assertModule(orgId, 'traffic_fines');
     requirePermission('fines.dispute.manage');
     if (reason.trim().length < 10) invalid('Explain the grounds for the dispute (at least 10 characters).', { reason: ['At least 10 characters.'] });
@@ -705,6 +719,7 @@ const mockFineServiceRest = {
   },
 
   async setDisputeStatus(orgId: string, disputeId: string, body: { status: 'under_review' | 'upheld' | 'rejected' | 'withdrawn'; note: string; officialReference?: string }): Promise<FineNoticeView> {
+    assertFeature(orgId, 'fine_verification_disputes', 'write');
     assertModule(orgId, 'traffic_fines');
     requirePermission('fines.dispute.manage');
     const n = store(orgId).notices.find((x) => x.disputes.some((d) => d.id === disputeId)) ?? notFound('Dispute');

@@ -1,3 +1,4 @@
+import { FEATURE_LABEL, TIERED_FEATURES } from '@/domain/access';
 import { useState } from 'react';
 import { Card, CardBody, CardHeader } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -150,9 +151,11 @@ function PlanModal({ plan, discount, onClose }: { plan: PlanConfig; discount: nu
     vehicles: optInt(plan.includedVehicles),
     users: optInt(plan.includedUsers),
     extra: optAmount(plan.additionalVehicleMinor),
+    onboarding: optAmount(plan.onboardingFeeMinor ?? null),
     trialDays: String(plan.trialDays),
     restrictions: plan.restrictions.join('\n'),
     modules: plan.modules,
+    features: plan.features ?? [],
     active: plan.active,
   });
   const [reason, setReason] = useState('');
@@ -173,6 +176,8 @@ function PlanModal({ plan, discount, onClose }: { plan: PlanConfig; discount: nu
           includedVehicles: readInt(f.vehicles),
           includedUsers: readInt(f.users),
           additionalVehicleMinor: readAmount(f.extra),
+          onboardingFeeMinor: readAmount(f.onboarding),
+          features: f.features,
           modules: f.modules,
           restrictions: f.restrictions.split('\n'),
           trialDays: Number(f.trialDays),
@@ -230,6 +235,17 @@ function PlanModal({ plan, discount, onClose }: { plan: PlanConfig; discount: nu
         <FormField label="Included users" error={err('includedUsers')}>
           {(ids) => <Input id={ids.id} type="number" min={0} invalid={ids.invalid} value={f.users} onChange={set('users')} />}
         </FormField>
+        <FormField label="One-off onboarding fee" hint="Empty: no onboarding fee." error={err('onboardingFeeMinor')}>
+          {(ids) => <Input id={ids.id} aria-describedby={ids.describedBy} invalid={ids.invalid} inputMode="decimal" value={f.onboarding} onChange={set('onboarding')} />}
+        </FormField>
+        <fieldset className="sm:col-span-2">
+          <legend className="mb-1 text-xs font-medium text-ink">PayMyFines features in this plan {err('features') && <span className="text-danger-text">— {err('features')}</span>}</legend>
+          <div className="grid gap-1 sm:grid-cols-2">
+            {TIERED_FEATURES.map((ft) => (
+              <Checkbox key={ft} label={FEATURE_LABEL[ft]} checked={f.features.includes(ft)} onChange={(e) => setF({ ...f, features: e.target.checked ? [...f.features, ft] : f.features.filter((x) => x !== ft) })} />
+            ))}
+          </div>
+        </fieldset>
         <fieldset className="sm:col-span-3">
           <legend className="mb-1 text-xs font-medium text-ink">Modules {err('modules') && <span className="text-danger-text">— {err('modules')}</span>}</legend>
           <div className="grid gap-1 sm:grid-cols-2">

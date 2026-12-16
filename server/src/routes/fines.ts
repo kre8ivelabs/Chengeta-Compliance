@@ -8,6 +8,8 @@ import { requirePermission, tenantOf } from '../context.ts';
 import { writeAudit } from '../audit.ts';
 import { conflict, forbidden, HttpError, invalid, notFound } from '../errors.ts';
 import { assertWritable } from '../entitlements.ts';
+import { enforceFeature } from '../access/middleware.ts';
+import type { FeatureId } from '../../../src/domain/access.ts';
 import { encryptSecret, secretHint } from '../secrets.ts';
 import { FINE_ADAPTERS } from '../fines/providers.ts';
 import { notifyFine } from '../fineNotify.ts';
@@ -180,6 +182,33 @@ function noticeView(n: NoticeRow, l: Labels): FineNoticeView {
 
 export function fineRoutes(db: Db, env: Env): Router {
   const r = Router();
+  // Plan features (Professional and above). The module check runs first in routePolicy; this adds the plan tier.
+  const FEATURE_ROUTES: [string, RegExp, FeatureId][] = [
+    ['POST', /^\/fines\/notices\/[^/]+\/payments$/, 'fine_portal_handoff'],
+    ['POST', /^\/fines\/attempts\/[^/]+\/status$/, 'fine_portal_handoff'],
+    ['POST', /^\/fines\/notices\/[^/]+\/receipts$/, 'fine_verification_disputes'],
+    ['POST', /^\/fines\/receipts\/[^/]+\/verification$/, 'fine_verification_disputes'],
+    ['POST', /^\/fines\/notices\/[^/]+\/verify$/, 'fine_verification_disputes'],
+    ['POST', /^\/fines\/notices\/[^/]+\/disputes$/, 'fine_verification_disputes'],
+    ['POST', /^\/fines\/disputes\/[^/]+\/status$/, 'fine_verification_disputes'],
+    ['POST', /^\/fines\/payments\/bulk$/, 'fine_bulk_processing'],
+    ['POST', /^\/fines\/notices\/[^/]+\/attribution$/, 'fine_driver_attribution'],
+    ['POST', /^\/fines\/attribution\/rematch$/, 'fine_driver_attribution'],
+    ['GET', /^\/fines\/attribution-requests$/, 'fine_driver_attribution'],
+    ['POST', /^\/fines\/notices\/[^/]+\/attribution-requests$/, 'fine_driver_attribution'],
+    ['POST', /^\/fines\/attribution-requests\/[^/]+\/(decision|withdraw)$/, 'fine_driver_attribution'],
+    ['GET', /^\/fines\/drivers\/[^/]+$/, 'fine_driver_attribution'],
+  ];
+  r.use(async (req, _res, next) => {
+    const hit = FEATURE_ROUTES.find(([m, re]) => m === req.method && re.test(req.path));
+    if (!hit) return next();
+    try {
+      await enforceFeature(db, req, hit[2], req.method === 'GET' ? 'read' : 'write');
+      next();
+    } catch (err) {
+      next(err);
+    }
+  });
   r.use('/fines', async (req, _res, next) => {
     try {
       if (req.method !== 'GET') await assertWritable(db, req.tenant!.orgId);

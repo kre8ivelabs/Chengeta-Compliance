@@ -1,3 +1,4 @@
+import type { FeatureId } from '../domain/access';
 import type { ModuleId } from '../domain/modules';
 import type { Currency } from './compliance';
 import type { OrganisationRole } from './auth';
@@ -47,6 +48,12 @@ export interface PlanConfig {
   modules: ModuleKey[];
   /** Short statements of what the plan does not include, shown on the plan card. */
   restrictions: string[];
+  /** One-off onboarding fee in minor units. Null when agreed per customer or not set. */
+  onboardingFeeMinor: number | null;
+  /** Tiered features the plan includes (src/domain/access.ts TIERED_FEATURES). */
+  features: FeatureId[];
+  /** What the plan offers, for the pricing page and billing. Each says whether it is available today. */
+  highlights: PlanHighlight[];
   trialDays: number;
   active: boolean;
   /** Increases with every change. Invoices record the version they used. */
@@ -55,10 +62,30 @@ export interface PlanConfig {
   updatedBy: string;
 }
 
+export interface PlanHighlight {
+  text: string;
+  /** 'in_development' items are sold as part of the plan but not built yet, and are labelled so. */
+  availability: 'available' | 'in_development';
+}
+
+/**
+ * The price an active subscription agreed to. A catalogue change never reprices
+ * a subscription that holds a lock; staff release a lock only with notice and a reason.
+ */
+export interface PriceLock {
+  monthlyPriceMinor: number | null;
+  annualPriceMinor: number | null;
+  additionalVehicleMinor: number | null;
+  pricingVersion: number;
+  lockedAt: string;
+  reason: string;
+}
+
 export type PlanConfigInput = Pick<
   PlanConfig,
   'name' | 'description' | 'monthlyPriceMinor' | 'annualPriceMinor' | 'includedVehicles' | 'includedUsers' | 'additionalVehicleMinor' | 'modules' | 'restrictions' | 'trialDays' | 'active'
->;
+> &
+  Partial<Pick<PlanConfig, 'onboardingFeeMinor' | 'features'>>;
 
 /** A one-off or recurring CHENGETA service with a configured price (onboarding, training, integration work…). */
 export type ServiceKind = 'onboarding' | 'training' | 'integration' | 'service';
@@ -130,6 +157,8 @@ export interface Subscription {
   scheduledChange: { planCode: PlanCode; billingPeriod: BillingPeriod; effectiveAt: string; requestedBy: string } | null;
   cancelAtPeriodEnd: boolean;
   customTerms: CustomTerms | null;
+  /** Agreed price that catalogue changes do not alter. */
+  priceLock?: PriceLock | null;
 }
 
 export type SubscriptionEventType =
@@ -314,6 +343,8 @@ export interface RegistrationInput {
   };
   administrator: { firstName: string; lastName: string; email: string; jobTitle: string; password: string };
   planCode: PlanCode;
+  /** The administrator accepted the terms of use and privacy notice. Required by the server. */
+  acceptedTerms: true;
 }
 
 export interface RegistrationResult {
@@ -576,4 +607,66 @@ export interface PublicPlan {
   customAgreement: boolean;
   trialDays: number;
   selfServiceTrial: boolean;
+  /** Annual price per year: the configured annual price or 12 × monthly less the annual discount, applied once. */
+  annualDiscountPercent?: number;
+  additionalVehicleMinor?: number | null;
+  onboardingFeeMinor?: number | null;
+  features?: FeatureId[];
+  highlights?: PlanHighlight[];
+  /**
+   * ZWG prices, only when an authorised administrator has approved them.
+   * Null means no approved ZWG pricing exists and none is shown.
+   */
+  zwg?: { monthlyPriceMinor: number | null; annualPriceMinor: number | null; onboardingFeeMinor: number | null; additionalVehicleMinor: number | null; approvedAt: string; source: string } | null;
+}
+
+// ---------------- Website enquiries ----------------
+
+export const ENQUIRY_TYPES = ['general', 'enterprise_sales', 'demonstration', 'integration', 'support'] as const;
+export type EnquiryType = (typeof ENQUIRY_TYPES)[number];
+export const ENQUIRY_TYPE_LABEL: Record<EnquiryType, string> = {
+  general: 'General enquiry',
+  enterprise_sales: 'Enterprise sales and quotation',
+  demonstration: 'Product demonstration',
+  integration: 'Integration enquiry',
+  support: 'Support enquiry',
+};
+export type EnquiryStatus = 'new' | 'in_progress' | 'closed';
+
+export interface EnquiryInput {
+  type: EnquiryType;
+  fullName: string;
+  organisation: string;
+  email: string;
+  phone: string;
+  message: string;
+  planCode?: string | null;
+  fleetSize?: string | null;
+  /** Spam trap: a hidden field people leave empty. */
+  website?: string;
+}
+
+export interface EnquiryReceipt {
+  reference: string;
+  /** 'recorded': an email to CHENGETA is recorded but not sent (no provider); 'not_configured': no notification address is set. */
+  notification: 'not_configured' | 'recorded';
+}
+
+export interface EnquiryView {
+  id: string;
+  reference: string;
+  type: EnquiryType;
+  fullName: string;
+  organisation: string;
+  email: string;
+  phone: string;
+  message: string;
+  planCode: string | null;
+  fleetSize: string | null;
+  status: EnquiryStatus;
+  notification: string;
+  handledBy: string | null;
+  handledAt: string | null;
+  notes: { at: string; by: string; text: string; status?: EnquiryStatus }[];
+  createdAt: string;
 }

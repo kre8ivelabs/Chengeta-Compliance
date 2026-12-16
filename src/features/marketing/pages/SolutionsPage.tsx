@@ -14,9 +14,9 @@ export default function SolutionsPage() {
         <ul className="mt-12 grid gap-6 md:grid-cols-2">
           {AUDIENCES.map((a) => (
             <li key={a.who} className="rounded-card bg-workspace p-6">
-              <p className="text-xs font-medium uppercase tracking-[0.14em] text-brand-secondary">{a.who}</p>
+              <p className="text-xs font-medium uppercase tracking-[0.14em] text-brand">{a.who}</p>
               <h3 className="mt-2 text-lg font-medium text-ink">{a.title}</h3>
-              <p className="mt-2 text-sm leading-relaxed text-ink-secondary">{a.body}</p>
+              <p className="mt-2 text-sm leading-relaxed text-ink-subtle">{a.body}</p>
             </li>
           ))}
         </ul>
@@ -30,10 +30,10 @@ export default function SolutionsPage() {
         <ul className="mt-12 grid gap-6 lg:grid-cols-3">
           {SCENARIOS.map((s) => (
             <li key={s.title} className="flex flex-col rounded-card border border-line p-6">
-              <p className="text-2xs font-medium uppercase tracking-[0.14em] text-ink-secondary">Illustrative</p>
+              <p className="text-2xs font-medium uppercase tracking-[0.14em] text-ink-subtle">Illustrative</p>
               <h3 className="mt-2 text-base font-medium text-ink">{s.title}</h3>
-              <p className="mt-2 text-sm leading-relaxed text-ink-secondary">{s.situation}</p>
-              <ul className="mt-3 list-disc space-y-1.5 pl-5 text-sm text-ink-secondary">
+              <p className="mt-2 text-sm leading-relaxed text-ink-subtle">{s.situation}</p>
+              <ul className="mt-3 list-disc space-y-1.5 pl-5 text-sm text-ink-subtle">
                 {s.approach.map((x) => (
                   <li key={x}>{x}</li>
                 ))}

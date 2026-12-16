@@ -25,6 +25,7 @@ import {
   usageOf,
   type SubWithPlan,
 } from '../commercial.ts';
+import { isPaidStatus, lockOf, planLock } from '../commercial.ts';
 import { downgradeBlockers, planRank, subscriptionCharge } from '../../../src/domain/entitlements.ts';
 import { trialDaysRemaining } from '../../../src/domain/trial.ts';
 import { getOrganisationEntitlements } from '../access/entitlements.ts';
@@ -57,7 +58,7 @@ export async function billingOverview(db: Db, orgId: string): Promise<BillingOve
     plans: plans.map(planDto).sort((a, b) => planRank(a.code) - planRank(b.code)),
     settings: settingsDto(settings),
     usage,
-    nextCharge: subscriptionCharge(plan, (sub.customTerms as CustomTerms | null) ?? null, sub.billingPeriod as BillingPeriod, usage, settings),
+    nextCharge: subscriptionCharge(plan, (sub.customTerms as CustomTerms | null) ?? null, sub.billingPeriod as BillingPeriod, usage, settings, lockOf(sub)),
     invoices: invoices.map(invoiceDto),
     creditNotes: [],
     receipts: payments.map((p) => invoiceReceiptDto(p, numbers.get(p.invoiceId) ?? '')),
@@ -78,7 +79,7 @@ async function upgradeLines(tx: Tx, before: SubWithPlan, after: SubWithPlan) {
   const settings = await commercialSettings(tx);
   const usage = await usageOf(tx, before.organisationId);
   const custom = (before.customTerms as CustomTerms | null) ?? null;
-  const a = subscriptionCharge(planDto(before.plan), custom, before.billingPeriod as BillingPeriod, usage, settings);
+  const a = subscriptionCharge(planDto(before.plan), custom, before.billingPeriod as BillingPeriod, usage, settings, lockOf(before));
   const b = subscriptionCharge(planDto(after.plan), custom, after.billingPeriod as BillingPeriod, usage, settings);
   if (!a.priced || !b.priced || !before.currentPeriodEnd) return { lines: [], priced: a.priced && b.priced };
   const start = before.currentPeriodStart.getTime();
@@ -128,7 +129,7 @@ export function billingRoutes(db: Db): Router {
       if (planRank(to.code as PlanCode) > planRank(sub.plan.code as PlanCode)) {
         const after = await tx.subscription.update({
           where: { id: sub.id },
-          data: { planId: to.id, scheduledChange: (period !== sub.billingPeriod ? { planCode: to.code, billingPeriod: period, effectiveAt: (sub.currentPeriodEnd ?? new Date()).toISOString(), requestedBy: t.auth.name } : null) as Prisma.InputJsonValue, version: { increment: 1 } },
+          data: { planId: to.id, ...(isPaidStatus(sub.status) && !to.customAgreement ? { priceLock: planLock(to, `Upgraded to ${to.name} by ${t.auth.name}.`) } : {}), scheduledChange: (period !== sub.billingPeriod ? { planCode: to.code, billingPeriod: period, effectiveAt: (sub.currentPeriodEnd ?? new Date()).toISOString(), requestedBy: t.auth.name } : null) as Prisma.InputJsonValue, version: { increment: 1 } },
           include: { plan: true },
         });
         let note = '';

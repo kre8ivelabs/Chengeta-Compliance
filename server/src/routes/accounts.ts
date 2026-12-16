@@ -11,9 +11,11 @@ import { queueSecurityNotice, queueEmail } from '../email.ts';
 import { securityEvent } from '../auth/events.ts';
 import { serial, type Tx } from '../payments/engine.ts';
 import { activateRegisteredOrganisations, registrationSignals } from '../trial.ts';
-import { shortCodeFor } from '../../../src/domain/trial.ts';
+import { shortCodeFor, TERMS_VERSION } from '../../../src/domain/trial.ts';
 import { normaliseModules } from '../../../src/domain/modules.ts';
 import type { PublicPlan } from '../../../src/types/commercial.ts';
+import { commercialSettings, planDto } from '../commercial.ts';
+import { PUBLIC_PLAN_CODES, publicCatalogue } from '../../../src/domain/entitlements.ts';
 import { ROLE_LABEL } from '../context.ts';
 import { createDefaultSettings } from '../../../src/domain/settings.ts';
 import { INDUSTRIES, type OrganisationSettings } from '../../../src/types/settings.ts';
@@ -61,6 +63,8 @@ const registration = z.object({
     password: PASSWORD,
   }),
   planCode: z.enum(['starter', 'professional', 'business', 'enterprise']),
+  // The administrator confirms they may register the organisation and accepts the terms of use and privacy notice.
+  acceptedTerms: z.literal(true, { error: 'Accept the terms of use and privacy notice to register.' }),
 });
 
 function orgDto(o: { id: string; name: string; shortName: string; industry: string; city: string; country: string; fleetSize: string }, planName: string): Organisation {
@@ -85,25 +89,9 @@ export function accountRoutes(db: Db, env: Env): Router {
    * the site says "Pricing to be confirmed". Nothing internal is exposed.
    */
   r.get('/public/plans', async (_q, res) => {
-    const plans = await db.plan.findMany({ where: { active: true } });
-    const rank = (c: string) => ['starter', 'professional', 'business', 'enterprise'].indexOf(c);
-    const data: PublicPlan[] = plans
-      .sort((a, b) => rank(a.code) - rank(b.code))
-      .map((p) => ({
-        code: p.code,
-        name: p.name,
-        description: p.description,
-        currency: env.PUBLIC_PRICES_PUBLISHED ? (p.currency ?? 'USD') : null,
-        monthlyPriceMinor: env.PUBLIC_PRICES_PUBLISHED && !p.customAgreement ? p.priceMinor : null,
-        annualPriceMinor: env.PUBLIC_PRICES_PUBLISHED && !p.customAgreement ? p.annualPriceMinor : null,
-        pricesPublished: env.PUBLIC_PRICES_PUBLISHED,
-        includedVehicles: p.maxVehicles,
-        includedUsers: p.maxUsers,
-        modules: normaliseModules(p.features),
-        customAgreement: p.customAgreement,
-        trialDays: p.customAgreement ? 0 : p.trialDays,
-        selfServiceTrial: !p.customAgreement && p.trialDays > 0,
-      }));
+    const [plans, settings] = await Promise.all([db.plan.findMany({ where: { active: true, code: { in: [...PUBLIC_PLAN_CODES] } } }), commercialSettings(db)]);
+    // One shared function builds the catalogue for the website and the demonstration: src/domain/entitlements.ts.
+    const data: PublicPlan[] = publicCatalogue(plans.map(planDto), settings, env.PUBLIC_PRICES_PUBLISHED);
     res.set('Cache-Control', 'public, max-age=300');
     res.json({ data });
   });
@@ -190,7 +178,7 @@ export function accountRoutes(db: Db, env: Env): Router {
           };
           await tx.organisationSettings.create({ data: { organisationId: org.id, data: settings as unknown as Prisma.InputJsonValue, updatedBy: name } });
           // A public registration never creates CHENGETA staff: platformAdmin and platformRole are fixed here.
-          const user = await tx.user.create({ data: { email: a.email, firstName: a.firstName, lastName: a.lastName, jobTitle: a.jobTitle || 'Organisation Administrator', passwordHash, platformAdmin: false, platformRole: null, status: 'active', emailVerifiedAt: null } });
+          const user = await tx.user.create({ data: { email: a.email, firstName: a.firstName, lastName: a.lastName, jobTitle: a.jobTitle || 'Organisation Administrator', passwordHash, platformAdmin: false, platformRole: null, status: 'active', emailVerifiedAt: null, termsAcceptedAt: new Date(), termsVersion: TERMS_VERSION } });
           await tx.membership.create({ data: { userId: user.id, organisationId: org.id, role: 'organisation_admin' } });
           await tx.auditEvent.create({ data: { organisationId: org.id, entity: 'organisation', entityId: org.id, action: 'created', summary: `registered ${org.name}. The ${plan.name} free trial starts when the administrator confirms their email address.`, actorId: user.id, actor: name, actorRole: ROLE_LABEL.organisation_admin, ip: q.ip ?? null } });
           await tx.platformAuditEvent.create({ data: { actorId: user.id, actor: name, action: 'organisation_registered', organisationId: org.id, summary: `Registered ${org.name} (${plan.name} trial requested; awaiting email confirmation${signals.flags.length ? `; review signals: ${signals.flags.join(', ')}` : ''}).` } });

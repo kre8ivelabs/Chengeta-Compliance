@@ -136,7 +136,7 @@ describe('trial access and management', () => {
     const admin = await signIn(app, body.administrator.email, orgId);
     const t = await admin.get('/trial');
     expect(t.status).toBe(200);
-    expect(t.body.data).toMatchObject({ status: 'trialing', planName: 'Starter', daysRemaining: 14 });
+    expect(t.body.data).toMatchObject({ status: 'trialing', planName: 'Essential', daysRemaining: 14 });
     expect(new Date(t.body.data.endsAt).getTime() - new Date(t.body.data.startedAt).getTime()).toBe(14 * DAY);
     expect(t.body.data.modules).toContain('vehicles');
     // The starter trial does not include every Enterprise module.

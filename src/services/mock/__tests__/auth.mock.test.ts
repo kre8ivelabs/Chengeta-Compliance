@@ -54,12 +54,14 @@ describe('demonstration sign-in', () => {
 describe('workspace routing', () => {
   it('sends each account to its own workspace and never keeps a cross-workspace return path', async () => {
     const { destinationFor, homeFor } = await import('@/app/workspace');
-    expect(homeFor({ workspace: 'platform' })).toBe('/platform');
+    expect(homeFor({ workspace: 'platform' })).toBe('/control-centre');
     expect(homeFor({ workspace: 'customer' })).toBe('/dashboard');
-    expect(destinationFor({ workspace: 'customer' }, '/platform?tab=users')).toBe('/dashboard');
+    expect(destinationFor({ workspace: 'customer' }, '/control-centre?tab=users')).toBe('/dashboard');
     expect(destinationFor({ workspace: 'customer' }, '/fleet/vehicles')).toBe('/fleet/vehicles');
-    expect(destinationFor({ workspace: 'platform' }, '/dashboard')).toBe('/platform');
-    expect(destinationFor({ workspace: 'platform' }, '/platform?tab=security')).toBe('/platform?tab=security');
-    expect(destinationFor({ workspace: 'platform' }, undefined)).toBe('/platform');
+    expect(destinationFor({ workspace: 'platform' }, '/dashboard')).toBe('/control-centre');
+    expect(destinationFor({ workspace: 'platform' }, '/control-centre?tab=security')).toBe('/control-centre?tab=security');
+    // Links from before the Control Centre moved.
+    expect(destinationFor({ workspace: 'platform' }, '/platform?tab=security')).toBe('/control-centre?tab=security');
+    expect(destinationFor({ workspace: 'platform' }, undefined)).toBe('/control-centre');
   });
 });

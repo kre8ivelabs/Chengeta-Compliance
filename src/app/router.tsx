@@ -7,6 +7,7 @@ import { FullScreenLoader } from '@/components/feedback/PageSkeleton';
 import RouteErrorPage from '@/features/errors/RouteErrorPage';
 import { RequireAuth, RequirePlatformAdmin } from './guards';
 import { MarketingLayout } from '@/features/marketing/MarketingLayout';
+import { LegacyControlCentreRedirect, ProductRedirect, VerifyEmailRedirect } from './LegacyRedirect';
 
 const LoginPage = lazy(() => import('@/features/auth/pages/LoginPage'));
 const ForgotPasswordPage = lazy(() => import('@/features/auth/pages/ForgotPasswordPage'));
@@ -51,6 +52,7 @@ const RegisterPage = lazy(() => import('@/features/onboarding/RegisterPage'));
 const VerifyEmailPage = lazy(() => import('@/features/onboarding/VerifyEmailPage'));
 const HomePage = lazy(() => import('@/features/marketing/pages/HomePage'));
 const ProductPage = lazy(() => import('@/features/marketing/pages/ProductPage'));
+const PayMyFinesPage = lazy(() => import('@/features/marketing/pages/PayMyFinesPage'));
 const FeaturesPage = lazy(() => import('@/features/marketing/pages/FeaturesPage'));
 const SolutionsPage = lazy(() => import('@/features/marketing/pages/SolutionsPage'));
 const PricingPage = lazy(() => import('@/features/marketing/pages/PricingPage'));
@@ -120,12 +122,16 @@ export const router = createBrowserRouter([
       { path: ROUTES.accessDenied, element: standalone(<AccessDeniedPage />) },
       { path: ROUTES.logout, element: standalone(<LogoutPage />) },
       { path: ROUTES.registerVerify, element: standalone(<VerifyEmailPage />) },
+      { path: ROUTES.verifyEmail, element: <VerifyEmailRedirect /> },
+      { path: ROUTES.legacyProduct, element: <ProductRedirect /> },
+      { path: `${ROUTES.legacyPlatform}/:section`, element: <LegacyControlCentreRedirect /> },
       // Public website: same origin and the same sign-in as the application.
       {
         element: <MarketingLayout />,
         children: [
           { path: ROUTES.home, element: standalone(<HomePage />) },
           { path: ROUTES.product, element: standalone(<ProductPage />) },
+          { path: ROUTES.payMyFines, element: standalone(<PayMyFinesPage />) },
           { path: ROUTES.features, element: standalone(<FeaturesPage />) },
           { path: ROUTES.solutions, element: standalone(<SolutionsPage />) },
           { path: ROUTES.pricing, element: standalone(<PricingPage />) },

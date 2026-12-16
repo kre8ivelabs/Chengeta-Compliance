@@ -2,7 +2,7 @@ import type { Request } from 'express';
 import type { Db } from '../db.ts';
 import { HttpError } from '../errors.ts';
 import { balanceOf, loadSubscription } from '../commercial.ts';
-import { FEATURES, lifecyclePolicyOf, moduleRefusal, resolveEntitlements, type Entitlements, type FeatureId, type LifecyclePolicy } from '../../../src/domain/access.ts';
+import { featureRefusal, lifecyclePolicyOf, moduleRefusal, resolveEntitlements, type Entitlements, type FeatureId, type LifecyclePolicy } from '../../../src/domain/access.ts';
 import { MODULE_IDS, type ModuleId } from '../../../src/domain/modules.ts';
 import type { SubscriptionStatus } from '../../../src/types/commercial.ts';
 
@@ -57,6 +57,7 @@ export async function getOrganisationEntitlements(db: Reader, organisationId: st
   const resolved = resolveEntitlements({
     // An organisation without a subscription record predates subscriptions: it keeps every module, as before.
     planModules: sub ? sub.plan.features : MODULE_IDS,
+    planFeatures: sub ? sub.plan.planFeatures : 'all',
     adjustments: rows.map((r) => ({ moduleId: r.moduleId, source: r.source as 'addon' | 'override', effect: r.effect as 'grant' | 'revoke', expiresAt: r.expiresAt, revokedAt: r.revokedAt })),
     status: statusNow(sub, now, beyondGrace),
     accountSuspended: org?.accountStatus === 'suspended',
@@ -79,8 +80,9 @@ export async function hasModuleAccess(db: Reader, organisationId: string, module
   return !moduleRefusal(await getOrganisationEntitlements(db, organisationId), module, operation);
 }
 
-export async function hasFeatureAccess(db: Reader, organisationId: string, feature: FeatureId): Promise<boolean> {
-  return hasModuleAccess(db, organisationId, FEATURES[feature]);
+export async function hasFeatureAccess(db: Reader, organisationId: string, feature: FeatureId, operation: 'read' | 'write' | 'export' = 'read'): Promise<boolean> {
+  const e = await getOrganisationEntitlements(db, organisationId);
+  return !featureRefusal(e, feature, operation, e.plan?.name);
 }
 
 export async function getAvailableModules(db: Reader, organisationId: string): Promise<ModuleId[]> {
@@ -96,6 +98,12 @@ export async function getEntitlementRestrictions(db: Reader, organisationId: str
 }
 
 /** Throws 403 not_in_plan or 402 subscription_restricted / subscription_inactive when the operation is not allowed. */
+/** Throws 403 not_in_plan when the plan does not include the feature (after the module checks). */
+export function validateFeatureAccess(e: OrganisationEntitlements, feature: FeatureId, operation: 'read' | 'write' | 'export'): void {
+  const refusal = featureRefusal(e, feature, operation, e.plan?.name);
+  if (refusal) throw new HttpError(refusal.status, refusal.code, refusal.message);
+}
+
 export function validateSubscriptionAccess(e: OrganisationEntitlements, module: ModuleId, operation: 'read' | 'write' | 'export'): void {
   const refusal = moduleRefusal(e, module, operation, e.plan?.name);
   if (refusal) throw new HttpError(refusal.status, refusal.code, refusal.message);

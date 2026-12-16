@@ -37,7 +37,8 @@ import type {
 import type { OrganisationRole } from '@/types/auth';
 import type { Organisation } from '@/types/organisation';
 import { ApiError } from '@/services/api/errors';
-import { assertModuleAccess } from './access.mock';
+import { assertFeatureAccess, assertModuleAccess } from './access.mock';
+import type { FeatureId } from '@/domain/access';
 import { expandLegacyModules } from '@/domain/modules';
 import { DEFAULT_PLANS, addPeriod, capacityMessage, defaultCommercialSettings, effectiveTerms, isWritable, subscriptionCharge } from '@/domain/entitlements';
 import { defaultApprovalPolicy } from '@/domain/payments/approval';
@@ -488,6 +489,12 @@ export function assertCapacity(orgId: string, adding: Partial<Usage>): void {
 export function assertModule(orgId: string, module: ModuleKey, operation: 'read' | 'write' | 'export' = 'read'): void {
   if (!platform().subscriptions[orgId]) return;
   assertModuleAccess(orgId, module, operation);
+}
+
+/** Tiered plan features (PayMyFines workflows), by the same rules as the API. */
+export function assertFeature(orgId: string, feature: FeatureId, operation: 'read' | 'write' | 'export' = 'read'): void {
+  if (!platform().subscriptions[orgId]) return;
+  assertFeatureAccess(orgId, feature, operation);
 }
 
 export function hasActiveGrant(orgId: string, email: string, now = new Date()): SupportGrant | undefined {

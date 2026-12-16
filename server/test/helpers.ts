@@ -12,6 +12,7 @@ import { stepAt, totpAt } from '../src/auth/totp.ts';
 import type { OrganisationRole } from '../../src/types/auth.ts';
 import type { PlatformStaffRole } from '../../src/domain/platformPermissions.ts';
 import { ALL_MODULES } from '../../src/domain/entitlements.ts';
+import { TIERED_FEATURES } from '../../src/domain/access.ts';
 
 export const PASSWORD = 'integration-test-password';
 export const WEB = 'http://localhost:5173';
@@ -46,11 +47,11 @@ export interface Fixture {
 }
 
 /** Creates an organisation with one user per role, one vehicle, one driver and one record. */
-export async function createOrg(db: Db, opts: { maxVehicles?: number | null; maxUsers?: number | null; modules?: string[] } = {}): Promise<Fixture> {
+export async function createOrg(db: Db, opts: { maxVehicles?: number | null; maxUsers?: number | null; modules?: string[]; planFeatures?: string[] } = {}): Promise<Fixture> {
   hash ??= await hashPassword(PASSWORD);
   const tag = randomUUID().slice(0, 8);
   const org = await db.organisation.create({ data: { name: `Org ${tag}`, shortName: tag } });
-  const plan = await db.plan.create({ data: { code: `plan-${tag}`, name: `Plan ${tag}`, maxVehicles: opts.maxVehicles ?? null, maxUsers: opts.maxUsers ?? null, features: opts.modules ?? [...ALL_MODULES] } });
+  const plan = await db.plan.create({ data: { code: `plan-${tag}`, name: `Plan ${tag}`, maxVehicles: opts.maxVehicles ?? null, maxUsers: opts.maxUsers ?? null, features: opts.modules ?? [...ALL_MODULES], planFeatures: opts.planFeatures ?? [...TIERED_FEATURES] } });
   await db.subscription.create({ data: { organisationId: org.id, planId: plan.id, status: 'active' } });
   const roles: OrganisationRole[] = ['organisation_admin', 'compliance_manager', 'fleet_manager', 'finance_officer', 'operations_manager', 'auditor'];
   const users = {} as Record<OrganisationRole, string>;
@@ -172,6 +173,7 @@ export function registration(tag = randomUUID().slice(0, 8), over: { email?: str
     },
     administrator: { firstName: 'Ada', lastName: `Admin ${tag}`, email: over.email ?? `admin@${tag}.test.example`, jobTitle: '', password: PASSWORD },
     planCode: over.plan ?? 'starter',
+    acceptedTerms: true,
   };
 }
 

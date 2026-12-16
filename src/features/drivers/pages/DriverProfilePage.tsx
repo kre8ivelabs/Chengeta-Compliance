@@ -20,7 +20,7 @@ import { CategoryCards } from '@/features/compliance/components/CategoryCards';
 import { RecordsTable } from '@/features/compliance/components/RecordsTable';
 import { UpdateRecordModal, type RecordTarget } from '@/features/compliance/components/UpdateRecordModal';
 import { useAssignVehicle, useDriver, useDriverActivity, useDriverDocuments, useDriverEvaluation, useDriverRecords } from '@/hooks/useFleetQueries';
-import { useModuleEntitlement, usePermission } from '@/hooks/usePermission';
+import { useFeatureEntitlement, usePermission } from '@/hooks/usePermission';
 import { usePageCrumb } from '@/hooks/usePageCrumb';
 import { useTabParam } from '@/hooks/useTabParam';
 import { isDemonstrationMode } from '@/config/env';
@@ -52,8 +52,8 @@ export default function DriverProfilePage() {
   const canAssign = usePermission('drivers.assign');
   const assign = useAssignVehicle();
   const { notify } = useToast();
-  // The driver's fines view needs the traffic fines module.
-  const fines = useModuleEntitlement('traffic_fines');
+  // The driver's fines view is driver attribution: Professional plan and above, with the fines module.
+  const fines = useFeatureEntitlement('fine_driver_attribution');
   const tabs = TABS.filter((t) => t !== 'fines' || fines.canOpen);
   const [tab, setTab] = useTabParam(tabs, 'overview');
   const [editOpen, setEditOpen] = useState(false);
