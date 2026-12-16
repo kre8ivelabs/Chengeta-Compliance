@@ -14,4 +14,10 @@ export default async function setup() {
   await client.query('DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;');
   await client.end();
   execSync('npx prisma migrate deploy', { stdio: 'pipe', env: { ...process.env, DATABASE_URL: url } });
+  // Every test request comes from one address, so the per-network registration
+  // signal is off by default; the trial-abuse tests turn it on explicitly.
+  const c2 = new pg.Client({ connectionString: url });
+  await c2.connect();
+  await c2.query(`INSERT INTO "CommercialSettings" ("id", "trialPolicy", "updatedAt") VALUES ('default', '{"maxRegistrationsPerIpPerDay":0}', now())`);
+  await c2.end();
 }

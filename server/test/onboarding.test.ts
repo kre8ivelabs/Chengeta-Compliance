@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { createOrg, createPlatformAdmin, PASSWORD, registration, setup, signIn, WEB } from './helpers.ts';
+import { createOrg, createPlatformAdmin, PASSWORD, registerAndActivate, registration, setup, signIn, WEB } from './helpers.ts';
 import { ensurePlans } from '../src/plans.ts';
 
 const { db, app } = setup();
@@ -19,28 +19,50 @@ beforeAll(async () => {
 });
 
 describe('organisation registration', () => {
-  it('creates the organisation, administrator and trial, and never a platform account', async () => {
+  it('creates the organisation and administrator, never a platform account, and starts no trial before verification', async () => {
     const body = { ...registration(), platformAdmin: true, platformRole: 'super_admin', administrator: { ...registration().administrator, platformAdmin: true, platformRole: 'super_admin' } };
     const res = await pub().post('/registrations', body);
     expect(res.status).toBe(201);
     expect(res.body.data.verification.emailSent).toBe(false);
-    expect(res.body.data.verification.link).toMatch(/\/activate\?token=/);
+    expect(res.body.data.verification.link).toMatch(/\/register\/verify\?token=/);
+    expect(res.body.data.activation).toEqual({ status: 'pending_verification', trialDays: 14 });
+    const orgId = res.body.data.organisation.id as string;
     const user = await db.user.findUniqueOrThrow({ where: { email: body.administrator.email } });
     expect(user.platformAdmin).toBe(false);
     expect(user.platformRole).toBeNull();
     expect(user.emailVerifiedAt).toBeNull();
-    const sub = await db.subscription.findUniqueOrThrow({ where: { organisationId: res.body.data.organisation.id }, include: { plan: true } });
-    expect(sub.status).toBe('trialing');
-    expect(sub.plan.code).toBe('starter');
+    // Submitting the form does not start a trial.
+    expect(await db.subscription.findUnique({ where: { organisationId: orgId } })).toBeNull();
+    expect((await db.organisation.findUniqueOrThrow({ where: { id: orgId } })).accountStatus).toBe('pending_activation');
     // The email is recorded, not claimed as sent.
     expect(await db.outboundEmail.count({ where: { to: body.administrator.email, status: 'not_sent' } })).toBe(1);
 
-    const admin = await signIn(app, body.administrator.email, res.body.data.organisation.id);
+    // No session before the email is confirmed.
+    const early = await request(app).post('/api/v1/auth/login').set('X-Requested-With', 'chengeta-web').set('Origin', WEB).send({ email: body.administrator.email, password: PASSWORD });
+    expect(early.status).toBe(403);
+    expect(early.body.code).toBe('activation_required');
+    expect(early.headers['set-cookie']).toBeUndefined();
+
+    // Confirming the email activates the organisation and starts exactly a 14-day trial, computed by the server.
+    const token = new URL(res.body.data.verification.link).searchParams.get('token')!;
+    const before = Date.now();
+    const act = await pub().post('/auth/activate', { token });
+    expect(act.status).toBe(200);
+    expect(act.body.data.organisation).toMatchObject({ id: orgId, status: 'trial_started', trial: { planName: 'Starter', days: 14 } });
+    const sub = await db.subscription.findUniqueOrThrow({ where: { organisationId: orgId }, include: { plan: true } });
+    expect(sub.status).toBe('trialing');
+    expect(sub.plan.code).toBe('starter');
+    expect(sub.trialStartedAt!.getTime()).toBeGreaterThanOrEqual(before - 5);
+    expect(sub.trialEndsAt!.getTime() - sub.trialStartedAt!.getTime()).toBe(14 * 86_400_000);
+    expect((await db.organisation.findUniqueOrThrow({ where: { id: orgId } })).accountStatus).toBe('active');
+
+    const admin = await signIn(app, body.administrator.email, orgId);
     expect((await admin.get('/platform/overview')).status).toBe(403);
     expect((await admin.get('/vehicles')).status).toBe(200);
     const session = await admin.get('/auth/session');
     expect(session.body.data.user.platformRole).toBeUndefined();
-    expect(session.body.data.user.emailVerified).toBe(false);
+    expect(session.body.data.user.emailVerified).toBe(true);
+    expect(session.body.data.user.role).toBe('organisation_admin');
   });
 
   it('lets the web app send an Idempotency-Key across origins', async () => {
@@ -103,15 +125,42 @@ describe('email verification and invitations', () => {
     return { body, orgId: res.body.data.organisation.id as string, link: res.body.data.verification.link as string };
   }
 
-  it('requires a verified administrator before invitations, and activation links are single-use', async () => {
+  it('activation links are single-use and expire, and a new link can be requested without revealing accounts', async () => {
     const { body, orgId, link } = await registered();
+    const token = new URL(link).searchParams.get('token')!;
+    const userId = (await db.user.findUniqueOrThrow({ where: { email: body.administrator.email } })).id;
+    // A new link at most every two minutes: move the first one back in time.
+    await db.emailToken.updateMany({ where: { userId }, data: { createdAt: new Date(Date.now() - 300_000) } });
+    expect((await pub().post('/auth/verification/resend', { email: body.administrator.email })).body.data.link).not.toBeNull();
+    // Too soon for another one.
+    expect((await pub().post('/auth/verification/resend', { email: body.administrator.email })).body.data.link).toBeNull();
+    await db.emailToken.updateMany({ where: { userId }, data: { createdAt: new Date(Date.now() - 300_000) } });
+    const resend = await pub().post('/auth/verification/resend', { email: body.administrator.email });
+    expect(resend.status).toBe(202);
+    expect(resend.body.data.emailSent).toBe(false);
+    const fresh = new URL(resend.body.data.link).searchParams.get('token')!;
+    expect((await pub().post('/auth/activate', { token })).status).toBe(400);
+    // Unknown accounts get the same answer and no link.
+    const unknown = await pub().post('/auth/verification/resend', { email: `nobody.${randomUUID().slice(0, 6)}@test.example` });
+    expect(unknown.status).toBe(202);
+    expect(unknown.body.data.link).toBeNull();
+    // An expired link is refused and starts nothing.
+    await db.emailToken.updateMany({ where: { usedAt: null, userId }, data: { expiresAt: new Date(Date.now() - 1000) } });
+    const expired = await pub().post('/auth/activate', { token: fresh });
+    expect(expired.status).toBe(400);
+    expect(expired.body.code).toBe('invalid_token');
+    expect(await db.subscription.findUnique({ where: { organisationId: orgId } })).toBeNull();
+    // An expired link does not hold back a new one, even within two minutes of it.
+    // A new link works once; the second use and a repeat activation start nothing more.
+    const again = await pub().post('/auth/verification/resend', { email: body.administrator.email });
+    const t2 = new URL(again.body.data.link).searchParams.get('token')!;
+    const [one, two] = await Promise.all([pub().post('/auth/activate', { token: t2 }), pub().post('/auth/activate', { token: t2 })]);
+    expect([one.status, two.status].sort()).toEqual([200, 400]);
+    expect(await db.subscription.count({ where: { organisationId: orgId } })).toBe(1);
+    expect(await db.subscriptionEvent.count({ where: { organisationId: orgId, type: 'trial_started' } })).toBe(1);
+    // Verified now: invitations are allowed.
     const admin = await signIn(app, body.administrator.email, orgId);
     const invite = { invitations: [{ email: `fleet.${randomUUID().slice(0, 6)}@test.example`, name: 'Farai Fleet', role: 'fleet_manager' }] };
-    expect((await admin.post('/members/invitations', invite)).body.code).toBe('email_not_verified');
-    const token = new URL(link).searchParams.get('token')!;
-    expect((await pub().post('/auth/activate', { token })).status).toBe(204);
-    expect((await pub().post('/auth/activate', { token })).status).toBe(400);
-    expect((await admin.get('/auth/session')).body.data.user.emailVerified).toBe(true);
     expect((await admin.post('/members/invitations', invite)).status).toBe(201);
   });
 
@@ -202,9 +251,7 @@ describe('email verification and invitations', () => {
 
 describe('onboarding progress', () => {
   it('saves and resumes onboarding steps', async () => {
-    const body = registration();
-    const reg = await pub().post('/registrations', body);
-    const orgId = reg.body.data.organisation.id;
+    const { body, orgId } = await registerAndActivate(app);
     const admin = await signIn(app, body.administrator.email, orgId);
     const start = await admin.get('/onboarding');
     expect(start.body.data.state.completedSteps).toEqual([1, 2, 3, 4, 5, 6]);

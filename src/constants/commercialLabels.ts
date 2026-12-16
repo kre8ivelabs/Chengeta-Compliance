@@ -46,7 +46,7 @@ export const INVOICE_KIND_LABEL: Record<InvoiceKind, string> = {
   service: 'Additional service',
 };
 
-export const ACCOUNT_STATUS_LABEL: Record<AccountStatus, string> = { active: 'Active', suspended: 'Suspended' };
+export const ACCOUNT_STATUS_LABEL: Record<AccountStatus, string> = { pending_activation: 'Awaiting email confirmation', pending_review: 'Awaiting trial review', active: 'Active', suspended: 'Suspended' };
 
 export const TICKET_CATEGORY_LABEL: Record<TicketCategory, string> = {
   technical: 'Technical problem',

@@ -35,6 +35,9 @@ import { recordDenial } from './access/audit.ts';
 import { accessRoutes } from './routes/access.ts';
 import { roleRoutes } from './routes/roles.ts';
 import { platformEntitlementRoutes } from './routes/platformEntitlements.ts';
+import { platformSecurityRoutes } from './routes/platformSecurity.ts';
+import { platformTrialRoutes } from './routes/platformTrials.ts';
+import { securityEvent } from './auth/events.ts';
 
 export interface AppDeps {
   db: Db;
@@ -62,7 +65,7 @@ export function createApp({ db, env, storage = localStorage(env.STORAGE_DIR), lo
   api.use(express.json({ limit: '1mb' }));
   api.use(cookieParser());
   api.use(csrf(env.WEB_ORIGIN));
-  api.use(loadSession(db));
+  api.use(loadSession(db, env));
 
   api.use('/auth', authRoutes(db, env));
   // Public: registration, email verification, invitation acceptance, password reset.
@@ -73,6 +76,18 @@ export function createApp({ db, env, storage = localStorage(env.STORAGE_DIR), lo
   api.use(myOrganisationsRoute(db));
   api.use(verificationRoutes(db, env));
   api.use(documentDownloadRoute(db, env, storage));
+  // Every request a Platform Developer makes while elevated is recorded.
+  api.use('/platform', async (req, _res, next) => {
+    try {
+      const a = req.auth;
+      if (a?.elevated.length) await securityEvent(db, req, { type: 'elevated_access_used', severity: 'warning', summary: `${a.email} (elevated: ${a.elevated.join(', ')}) ${req.method} /platform${req.path}`, userId: a.userId, email: a.email, actorId: a.userId, sessionId: a.sessionId });
+      next();
+    } catch (e) {
+      next(e);
+    }
+  });
+  api.use('/platform', platformSecurityRoutes(db, env));
+  api.use('/platform', platformTrialRoutes(db, env));
   api.use('/platform', platformPaymentRoutes(db, adapters));
   api.use('/platform', platformEntitlementRoutes(db));
   api.use('/platform', platformAdminRoutes(db, env));
@@ -117,6 +132,10 @@ export function createApp({ db, env, storage = localStorage(env.STORAGE_DIR), lo
     const e = toHttpError(err);
     // Every refused request by a signed-in caller is recorded (append-only) before the answer goes out.
     if (e.status === 402 || e.status === 403) await recordDenial(db, req, e.status, e.code, log);
+    // A customer account reaching for the control centre is a suspicious access attempt.
+    if (e.status === 403 && req.auth && !req.auth.platformAdmin && req.originalUrl.startsWith('/api/v1/platform')) {
+      await securityEvent(db, req, { type: 'platform_access_denied', severity: 'high', summary: `Customer account ${req.auth.email} was refused ${req.method} ${req.originalUrl.split('?')[0]!.slice(0, 200)}.`, userId: req.auth.userId, email: req.auth.email, sessionId: req.auth.sessionId }).catch((err: unknown) => log('security_event_failed', { error: String(err) }));
+    }
     if (e.status >= 500) log('request_failed', { requestId: req.requestId, method: req.method, path: req.path, error: err instanceof Error ? err.stack : String(err) });
     res.status(e.status).json({ code: e.code, message: e.message, ...(e.details ? { details: e.details } : {}), ...(e.status >= 500 ? { requestId: req.requestId } : {}) });
   });

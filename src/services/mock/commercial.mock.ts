@@ -14,6 +14,8 @@ import type {
   PlatformAuditEntry,
   PlatformOverview,
   RegistrationInput,
+  RegistrationResult,
+  PlanCode as PlanCodeT,
   SupportAccessRequest,
   SupportAccessScope,
   SupportGrant,
@@ -36,6 +38,8 @@ import { providersFor } from '@/domain/payments/providers';
 import { createDefaultSettings } from '@/domain/settings';
 import { applyColumnMapping, parseDriverImport, parseVehicleImport } from '@/domain/fleetImport';
 import { mockDelay } from './delay';
+import { shortCodeFor, trialEndFor } from '@/domain/trial';
+import type { ActivationResult } from '@/types/auth';
 import { addDataset, auditTarget, currentRole, getDataset, newId, recordAudit, requirePermission, REGISTERED_ORG_PREFIX } from './db';
 import { createEmptyDataset } from './data/generate';
 import { KNOWLEDGE_BASE } from './data/support';
@@ -63,6 +67,9 @@ import {
   subscriptionOf,
   usageOf,
 } from './platformStore';
+
+/** Demonstration activation links carry the organisation id; they are not secrets and exist only in this browser. */
+export const DEMO_ACTIVATION_PREFIX = 'demo-activation-';
 
 const invalid = (message: string, details?: Record<string, string[]>) => new ApiError(422, { code: 'validation_error', message, details });
 const notFound = (what: string) => new ApiError(404, { code: 'not_found', message: `${what} was not found.` });
@@ -311,14 +318,14 @@ export const mockRegistrationService = {
    * Creates an organisation, its administrator and a trial. Demonstration
    * only: accounts are kept in this browser, and passwords are not stored.
    */
-  async register(input: RegistrationInput, _idempotencyKey?: string): Promise<{ organisation: Organisation }> {
+  async register(input: RegistrationInput, _idempotencyKey?: string): Promise<RegistrationResult> {
     await mockDelay(null, 700);
     const p = platform();
     const o = input.organisation;
     const a = input.administrator;
     const errors: Record<string, string[]> = {};
     if (o.legalName.trim().length < 3) errors['organisation.legalName'] = ['Enter the registered name.'];
-    if (!slugOk(o.shortName.trim().toUpperCase())) errors['organisation.shortName'] = ['Use 2–4 letters or digits.'];
+    if (o.shortName && !slugOk(o.shortName.trim().toUpperCase())) errors['organisation.shortName'] = ['Use 2–4 letters or digits.'];
     if (!EMAIL.test(o.email)) errors['organisation.email'] = ['Enter a valid email address.'];
     if (!EMAIL.test(a.email)) errors['administrator.email'] = ['Enter a valid email address.'];
     if (a.password.length < 12) errors['administrator.password'] = ['Use at least 12 characters.'];
@@ -336,7 +343,7 @@ export const mockRegistrationService = {
     const organisation: Organisation = {
       id,
       name: o.legalName.trim(),
-      shortName: o.shortName.trim().toUpperCase(),
+      shortName: o.shortName?.trim().toUpperCase() || shortCodeFor(o.legalName),
       industry: o.industry,
       city: o.city.trim(),
       country: o.country.trim() || 'Zimbabwe',
@@ -363,20 +370,39 @@ export const mockRegistrationService = {
     };
     const admin: OrganisationMember = { id: newId('usr'), organisationId: id, name: `${a.firstName.trim()} ${a.lastName.trim()}`, email, role: 'organisation_admin', status: 'active', invitedAt: at, lastActiveAt: at };
     const ds = createEmptyDataset(settings, [admin]);
-    ds.audit.unshift({ id: newId('aud'), organisationId: id, entity: 'organisation', entityId: id, vehicleId: null, driverId: null, action: 'created', summary: `registered ${organisation.name} and started a ${plan.name} trial.`, actor: admin.name, actorRole: ROLE_LABEL.organisation_admin, at });
+    ds.audit.unshift({ id: newId('aud'), organisationId: id, entity: 'organisation', entityId: id, vehicleId: null, driverId: null, action: 'created', summary: `registered ${organisation.name}; the ${plan.name} trial starts when the administrator confirms their email address.`, actor: admin.name, actorRole: ROLE_LABEL.organisation_admin, at });
     addDataset(id, ds);
 
     p.organisations.push({ ...organisation, createdAt: at });
-    p.accountStatus[id] = 'active';
-    const trialEnds = new Date(Date.now() + plan.trialDays * 86_400_000).toISOString();
-    p.subscriptions[id] = { organisationId: id, planCode: plan.code, status: 'trialing', billingPeriod: 'monthly', trialEndsAt: trialEnds, currentPeriodStart: at, currentPeriodEnd: trialEnds, scheduledChange: null, cancelAtPeriodEnd: false, customTerms: null };
-    p.subscriptionEvents.unshift({ id: newId('sev'), organisationId: id, at, actor: admin.name, type: 'trial_started', summary: `${plan.name} trial started (${plan.trialDays} days).` });
+    // As on the server: no subscription and no trial until the email is confirmed.
+    p.accountStatus[id] = 'pending_activation';
+    p.requestedPlans[id] = plan.code;
     p.registeredUsers.push({ email, organisationId: id, role: 'organisation_admin', firstName: a.firstName.trim(), lastName: a.lastName.trim(), jobTitle: a.jobTitle.trim() || 'Organisation Administrator' });
-    p.platformAudit.unshift({ id: newId('pla'), at, actor: admin.name, action: 'organisation_registered', organisationId: id, summary: `Registered ${organisation.name} on a ${plan.name} trial.` });
+    p.platformAudit.unshift({ id: newId('pla'), at, actor: admin.name, action: 'organisation_registered', organisationId: id, summary: `Registered ${organisation.name} (${plan.name} trial requested; awaiting email confirmation).` });
     savePlatform();
-    return { organisation };
+    // Demonstration: no email is sent; the confirmation link is shown on screen instead.
+    return { organisation, replayed: false, verification: { emailSent: false, link: `/register/verify?token=${DEMO_ACTIVATION_PREFIX}${id}` }, activation: { status: 'pending_verification', trialDays: plan.trialDays } };
   },
 };
+
+/** Demonstration activation: starts the trial for a registered organisation, as /auth/activate does on the server. */
+export function mockActivateRegistration(token: string): ActivationResult {
+    const p = platform();
+    const id = token.startsWith(DEMO_ACTIVATION_PREFIX) ? token.slice(DEMO_ACTIVATION_PREFIX.length) : '';
+    if (!id || p.accountStatus[id] !== 'pending_activation') throw new ApiError(400, { code: 'invalid_token', message: 'This activation link is invalid, has been used or has expired.' });
+    const plan = planByCode((p.requestedPlans[id] ?? 'starter') as PlanCodeT)!;
+    const now = new Date();
+    const start = now.toISOString();
+    const ends = trialEndFor(now, plan.trialDays).toISOString();
+    const admin = p.registeredUsers.find((u) => u.organisationId === id);
+    const actor = admin ? `${admin.firstName} ${admin.lastName}` : 'Administrator';
+    p.accountStatus[id] = 'active';
+    p.subscriptions[id] = { organisationId: id, planCode: plan.code, status: 'trialing', billingPeriod: 'monthly', trialEndsAt: ends, trialStartedAt: start, currentPeriodStart: start, currentPeriodEnd: ends, scheduledChange: null, cancelAtPeriodEnd: false, customTerms: null };
+    p.subscriptionEvents.unshift({ id: newId('sev'), organisationId: id, at: start, actor, type: 'trial_started', summary: `${plan.name} free trial started: ${plan.trialDays} days. No payment details were taken.` });
+    p.platformAudit.unshift({ id: newId('pla'), at: start, actor, action: 'trial_started', organisationId: id, summary: `${p.organisations.find((o) => o.id === id)?.name ?? id}: ${plan.name} trial started.` });
+    savePlatform();
+    return { emailVerified: true, organisation: { id, status: 'trial_started', trial: { planName: plan.name, days: plan.trialDays, startsAt: start, endsAt: ends } } };
+}
 
 export interface OnboardingView {
   state: OnboardingState;

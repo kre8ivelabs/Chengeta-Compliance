@@ -40,12 +40,34 @@ const schema = z.object({
    * responses so the flow can be completed without email. Refused in staging and production.
    */
   EMAIL_LINKS_IN_RESPONSE: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+  /** Show plan prices on the public website. Off until CHENGETA approves the prices: the site then says "Pricing to be confirmed". */
+  PUBLIC_PRICES_PUBLISHED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
 
   /**
    * Key (base64, 32 bytes) that encrypts integration credentials stored in the
    * database (AES-256-GCM). Without it, no provider credential can be saved.
    */
   PROVIDER_SECRET_KEY: z.string().optional(),
+
+  // ---- Multi-factor authentication and session security (WS13.1). ----
+  /**
+   * Key (base64, 32 bytes) that encrypts TOTP secrets (AES-256-GCM). Required
+   * in staging and production; without it no one can enrol a second factor,
+   * so platform staff cannot sign in.
+   */
+  MFA_SECRET_KEY: z.string().optional(),
+  /** Minutes a password-accepted session may wait for its second factor. */
+  MFA_CHALLENGE_MINUTES: z.coerce.number().int().min(2).max(30).default(10),
+  /** Wrong codes allowed on one challenge before the session is ended. */
+  MFA_MAX_ATTEMPTS: z.coerce.number().int().min(3).max(10).default(5),
+  /** Code checks per minute per client address. */
+  MFA_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).default(10),
+  /** Minutes after a password (and code) confirmation during which sensitive actions are allowed. */
+  REAUTH_WINDOW_MINUTES: z.coerce.number().int().min(1).max(60).default(10),
+  /** Maximum session length for CHENGETA staff ("remember me" does not apply). */
+  STAFF_SESSION_TTL_HOURS: z.coerce.number().positive().max(24).default(8),
+  /** Staff sessions end after this many idle minutes. */
+  STAFF_IDLE_MINUTES: z.coerce.number().int().min(5).max(24 * 60).default(60),
 
   // ---- Payments. Merchant credentials exist only here, never in the database or the web app. ----
   /** Enables the built-in payment simulator. Refused in production. */
@@ -81,6 +103,9 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
   if (isSecureEnv(env) && env.EMAIL_LINKS_IN_RESPONSE) throw new Error('EMAIL_LINKS_IN_RESPONSE must be false in staging and production: links must reach only the account owner.');
   if (env.NODE_ENV === 'production' && env.PAYMENT_SIMULATOR_ENABLED) throw new Error('PAYMENT_SIMULATOR_ENABLED must be false in production: the simulator moves no money.');
   if (env.PAYMENT_SIMULATOR_ENABLED && (env.PAYMENT_SIMULATOR_WEBHOOK_SECRET ?? '').length < 32) throw new Error('PAYMENT_SIMULATOR_WEBHOOK_SECRET must be at least 32 characters when the simulator is enabled.');
+  if (env.MFA_SECRET_KEY && Buffer.from(env.MFA_SECRET_KEY, 'base64').length !== 32) throw new Error('MFA_SECRET_KEY must be 32 bytes, base64-encoded.');
+  if (isSecureEnv(env) && !env.MFA_SECRET_KEY) throw new Error('MFA_SECRET_KEY is required in staging and production: platform staff must use a second factor.');
+  if (env.MFA_SECRET_KEY && env.MFA_SECRET_KEY === env.PROVIDER_SECRET_KEY) throw new Error('MFA_SECRET_KEY must differ from PROVIDER_SECRET_KEY.');
   if (env.PROVIDER_SECRET_KEY && Buffer.from(env.PROVIDER_SECRET_KEY, 'base64').length !== 32) throw new Error('PROVIDER_SECRET_KEY must be 32 bytes, base64-encoded.');
   return env;
 }

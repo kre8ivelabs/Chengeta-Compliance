@@ -122,6 +122,8 @@ export interface Subscription {
   status: SubscriptionStatus;
   billingPeriod: BillingPeriod;
   trialEndsAt: string | null;
+  /** When the free trial started (email confirmed). Null or absent when there was no trial. */
+  trialStartedAt?: string | null;
   currentPeriodStart: string;
   currentPeriodEnd: string;
   /** Downgrades take effect at the end of the period. */
@@ -296,7 +298,8 @@ export interface RegistrationInput {
   organisation: {
     legalName: string;
     tradingName: string;
-    shortName: string;
+    /** Optional: the server derives it from the legal name when left out. */
+    shortName?: string;
     registrationNumber: string;
     taxNumber: string;
     industry: Industry;
@@ -315,6 +318,11 @@ export interface RegistrationInput {
 
 export interface RegistrationResult {
   organisation: Organisation;
+  replayed?: boolean;
+  /** The confirmation email is recorded; `link` is returned only by development servers without an email provider. */
+  verification?: { emailSent: boolean; link: string | null };
+  /** Registration never starts the trial: it starts when the administrator confirms their email. */
+  activation?: { status: 'pending_verification' | 'pending_review' | 'active'; trialDays: number | null };
 }
 
 export interface Invitation {
@@ -469,7 +477,8 @@ export interface KnowledgeArticle {
 
 // ---------------- Platform administration ----------------
 
-export type AccountStatus = 'active' | 'suspended';
+/** pending_activation: registered, email not confirmed. pending_review: waiting for CHENGETA trial review. */
+export type AccountStatus = 'pending_activation' | 'pending_review' | 'active' | 'suspended';
 
 export interface PlatformOrganisationRow {
   id: string;
@@ -550,4 +559,21 @@ export interface PlatformOverview {
   supportActivity: { open: number; awaitingCustomer: number; resolvedLast30Days: number; urgent: number };
   invoices: Invoice[];
   manualPaymentInstructions: string | null;
+}
+
+/** A plan as the public website shows it. Prices are null until CHENGETA publishes them. */
+export interface PublicPlan {
+  code: string;
+  name: string;
+  description: string;
+  currency: string | null;
+  monthlyPriceMinor: number | null;
+  annualPriceMinor: number | null;
+  pricesPublished: boolean;
+  includedVehicles: number | null;
+  includedUsers: number | null;
+  modules: ModuleKey[];
+  customAgreement: boolean;
+  trialDays: number;
+  selfServiceTrial: boolean;
 }

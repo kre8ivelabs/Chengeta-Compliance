@@ -72,6 +72,8 @@ export interface PlatformState {
   pricingChanges: PricingChange[];
   organisations: (Organisation & { createdAt: string })[];
   accountStatus: Record<string, AccountStatus>;
+  /** Plan chosen at registration; the trial starts on it when the email is confirmed. */
+  requestedPlans: Record<string, string>;
   subscriptions: Record<string, Subscription>;
   subscriptionEvents: SubscriptionEvent[];
   invoices: Invoice[];
@@ -178,6 +180,7 @@ function seed(now: Date): PlatformState {
     pricingChanges: [],
     organisations: MOCK_ORGANISATIONS.map((o, i) => ({ ...o, createdAt: new Date(now.getTime() - (400 - i * 300) * DAY).toISOString() })),
     accountStatus: { 'org-demo-haulage': 'active', 'org-demo-mining': 'active' },
+    requestedPlans: {},
     subscriptions,
     subscriptionEvents: [
       ev('org-demo-haulage', zfhStart, 'activated', 'Enterprise subscription activated (annual) under agreement DEMO-ENT-001.'),
@@ -215,6 +218,7 @@ function migrate(old: Record<string, unknown>, now: Date): PlatformState {
     ...fresh,
     organisations: [...fresh.organisations, ...(v1.organisations ?? []).filter((o) => !fresh.organisations.some((f) => f.id === o.id))],
     accountStatus: { ...fresh.accountStatus, ...(v1.accountStatus ?? {}) },
+    requestedPlans: v1.requestedPlans ?? {},
     subscriptions: subs,
     registeredUsers: v1.registeredUsers ?? [],
     tickets: v1.tickets ?? fresh.tickets,

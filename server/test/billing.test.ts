@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { createPlatformAdmin, registration, setup, signIn, vehicleBody, WEB } from './helpers.ts';
+import { createPlatformAdmin, registerAndActivate, registration, setup, signIn, vehicleBody, WEB } from './helpers.ts';
 import { ensurePlans } from '../src/plans.ts';
 import { serial } from '../src/payments/engine.ts';
 import { syncSubscription } from '../src/commercial.ts';
@@ -19,10 +19,7 @@ beforeAll(async () => {
 /** A registered organisation with a verified administrator, on the given plan's trial. */
 async function trialOrg(plan = 'starter') {
   const body = registration(undefined, { plan });
-  const res = await request(app).post('/api/v1/registrations').set('X-Requested-With', 'chengeta-web').set('Origin', WEB).send(body);
-  expect(res.status).toBe(201);
-  const orgId = res.body.data.organisation.id as string;
-  await db.user.update({ where: { email: body.administrator.email }, data: { emailVerifiedAt: new Date() } });
+  const { orgId } = await registerAndActivate(app, body);
   return { orgId, admin: await signIn(app, body.administrator.email, orgId), email: body.administrator.email };
 }
 
@@ -32,7 +29,7 @@ describe('subscription states and restrictions', () => {
   it('makes an ended trial read-only but keeps billing and reading available', async () => {
     const { orgId, admin } = await trialOrg();
     expect((await admin.post('/vehicles', vehicleBody(randomUUID().slice(0, 5)))).status).toBe(201);
-    await db.subscription.update({ where: { organisationId: orgId }, data: { trialEndsAt: new Date(Date.now() - 1000) } });
+    await db.subscription.update({ where: { organisationId: orgId }, data: { trialStartedAt: new Date(Date.now() - 15 * 86_400_000), trialEndsAt: new Date(Date.now() - 1000) } });
     const blocked = await admin.post('/vehicles', vehicleBody(randomUUID().slice(0, 5)));
     expect(blocked.status).toBe(402);
     expect(blocked.body.code).toBe('subscription_inactive');

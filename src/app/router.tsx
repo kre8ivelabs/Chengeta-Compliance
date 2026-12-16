@@ -1,11 +1,12 @@
 import { lazy, Suspense, type ReactNode } from 'react';
-import { createBrowserRouter, Navigate } from 'react-router';
+import { createBrowserRouter } from 'react-router';
 import { ROUTES } from '@/constants/routes';
 import { ALL_NAV_ITEMS } from '@/constants/navigation';
 import { AppShell } from '@/components/layout/AppShell';
 import { FullScreenLoader } from '@/components/feedback/PageSkeleton';
 import RouteErrorPage from '@/features/errors/RouteErrorPage';
 import { RequireAuth, RequirePlatformAdmin } from './guards';
+import { MarketingLayout } from '@/features/marketing/MarketingLayout';
 
 const LoginPage = lazy(() => import('@/features/auth/pages/LoginPage'));
 const ForgotPasswordPage = lazy(() => import('@/features/auth/pages/ForgotPasswordPage'));
@@ -47,9 +48,21 @@ const UsersPage = lazy(() => import('@/features/admin/UsersPage'));
 const BillingPage = lazy(() => import('@/features/admin/BillingPage'));
 const AuditLogPage = lazy(() => import('@/features/admin/AuditLogPage'));
 const RegisterPage = lazy(() => import('@/features/onboarding/RegisterPage'));
+const VerifyEmailPage = lazy(() => import('@/features/onboarding/VerifyEmailPage'));
+const HomePage = lazy(() => import('@/features/marketing/pages/HomePage'));
+const ProductPage = lazy(() => import('@/features/marketing/pages/ProductPage'));
+const FeaturesPage = lazy(() => import('@/features/marketing/pages/FeaturesPage'));
+const SolutionsPage = lazy(() => import('@/features/marketing/pages/SolutionsPage'));
+const PricingPage = lazy(() => import('@/features/marketing/pages/PricingPage'));
+const AboutPage = lazy(() => import('@/features/marketing/pages/AboutPage'));
+const ContactPage = lazy(() => import('@/features/marketing/pages/ContactPage'));
+const FaqPage = lazy(() => import('@/features/marketing/pages/FaqPage'));
+const PrivacyPage = lazy(() => import('@/features/marketing/pages/LegalPage').then((m) => ({ default: m.PrivacyPage })));
+const TermsPage = lazy(() => import('@/features/marketing/pages/LegalPage').then((m) => ({ default: m.TermsPage })));
 const OnboardingPage = lazy(() => import('@/features/onboarding/OnboardingPage'));
 const HelpPage = lazy(() => import('@/features/support/HelpPage'));
 const PlatformPage = lazy(() => import('@/features/platform/PlatformPage'));
+const PlatformSectionRedirect = lazy(() => import('@/features/platform/PlatformSectionRedirect'));
 const NotFoundPage = lazy(() => import('@/features/errors/NotFoundPage'));
 
 const standalone = (node: ReactNode) => <Suspense fallback={<FullScreenLoader />}>{node}</Suspense>;
@@ -106,14 +119,30 @@ export const router = createBrowserRouter([
       { path: ROUTES.sessionExpired, element: standalone(<SessionExpiredPage />) },
       { path: ROUTES.accessDenied, element: standalone(<AccessDeniedPage />) },
       { path: ROUTES.logout, element: standalone(<LogoutPage />) },
-      { path: ROUTES.register, element: standalone(<RegisterPage />) },
+      { path: ROUTES.registerVerify, element: standalone(<VerifyEmailPage />) },
+      // Public website: same origin and the same sign-in as the application.
+      {
+        element: <MarketingLayout />,
+        children: [
+          { path: ROUTES.home, element: standalone(<HomePage />) },
+          { path: ROUTES.product, element: standalone(<ProductPage />) },
+          { path: ROUTES.features, element: standalone(<FeaturesPage />) },
+          { path: ROUTES.solutions, element: standalone(<SolutionsPage />) },
+          { path: ROUTES.pricing, element: standalone(<PricingPage />) },
+          { path: ROUTES.about, element: standalone(<AboutPage />) },
+          { path: ROUTES.contact, element: standalone(<ContactPage />) },
+          { path: ROUTES.faq, element: standalone(<FaqPage />) },
+          { path: ROUTES.privacy, element: standalone(<PrivacyPage />) },
+          { path: ROUTES.terms, element: standalone(<TermsPage />) },
+          { path: ROUTES.register, element: standalone(<RegisterPage />) },
+        ],
+      },
       {
         element: <RequireAuth />,
         children: [
           {
             element: <AppShell />,
             children: [
-              { index: true, element: <Navigate to={ROUTES.dashboard} replace /> },
               { path: ROUTES.dashboard, element: <DashboardPage /> },
               { path: ROUTES.vehicles, element: <VehicleRegisterPage /> },
               { path: `${ROUTES.vehicles}/:vehicleId`, element: <VehicleProfilePage /> },
@@ -138,6 +167,14 @@ export const router = createBrowserRouter([
                 element: (
                   <RequirePlatformAdmin>
                     <PlatformPage />
+                  </RequirePlatformAdmin>
+                ),
+              },
+              {
+                path: `${ROUTES.platform}/:section`,
+                element: (
+                  <RequirePlatformAdmin>
+                    <PlatformSectionRedirect />
                   </RequirePlatformAdmin>
                 ),
               },

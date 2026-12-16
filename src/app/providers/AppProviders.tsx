@@ -1,3 +1,4 @@
+import { ReauthDialog } from '@/features/auth/components/ReauthDialog';
 import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ApiError } from '@/services/api/errors';
@@ -25,6 +26,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
       <ToastProvider>
         <AuthProvider>
           <OrganisationProvider>{children}</OrganisationProvider>
+          <ReauthDialog />
         </AuthProvider>
       </ToastProvider>
     </QueryClientProvider>

@@ -11,6 +11,20 @@ export interface AuthContext {
   platformAdmin: boolean;
   /** CHENGETA staff role (src/domain/platformPermissions.ts). Null for customers. */
   platformRole: string | null;
+  /** Last password (and second-factor) confirmation on this session. */
+  reauthAt: Date | null;
+  /** Platform permissions from an approved, unexpired elevation (Platform Developer). */
+  elevated: string[];
+}
+
+/** A session whose password was accepted but whose second factor is still pending. It authenticates nothing else. */
+export interface PendingAuth {
+  sessionId: string;
+  userId: string;
+  email: string;
+  name: string;
+  stage: 'mfa' | 'mfa_enrolment';
+  platformAdmin: boolean;
 }
 
 export interface TenantContext {
@@ -27,6 +41,7 @@ export interface TenantContext {
 declare module 'express-serve-static-core' {
   interface Request {
     auth?: AuthContext;
+    pendingAuth?: PendingAuth;
     tenant?: TenantContext;
     requestId?: string;
   }

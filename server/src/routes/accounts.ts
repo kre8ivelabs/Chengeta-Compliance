@@ -7,16 +7,19 @@ import { HttpError, invalid, notFound } from '../errors.ts';
 import { hashPassword, newToken, sha256 } from '../security.ts';
 import { rateLimit } from '../middleware/security.ts';
 import { parse } from '../validation.ts';
-import { queueEmail } from '../email.ts';
+import { queueSecurityNotice, queueEmail } from '../email.ts';
+import { securityEvent } from '../auth/events.ts';
 import { serial, type Tx } from '../payments/engine.ts';
-import { subEvent } from '../commercial.ts';
+import { activateRegisteredOrganisations, registrationSignals } from '../trial.ts';
+import { shortCodeFor } from '../../../src/domain/trial.ts';
+import { normaliseModules } from '../../../src/domain/modules.ts';
+import type { PublicPlan } from '../../../src/types/commercial.ts';
 import { ROLE_LABEL } from '../context.ts';
 import { createDefaultSettings } from '../../../src/domain/settings.ts';
 import { INDUSTRIES, type OrganisationSettings } from '../../../src/types/settings.ts';
 import type { Organisation } from '../../../src/types/organisation.ts';
 import type { InvitationDetails, OrganisationRole } from '../../../src/types/auth.ts';
 
-const DAY = 86_400_000;
 export const normaliseName = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
 const normaliseRegNo = (s: string) => s.trim().replace(/\s+/g, '').toUpperCase();
 const PASSWORD = z.string().min(12, 'Use at least 12 characters.').max(200);
@@ -31,16 +34,18 @@ const registration = z.object({
   organisation: z.object({
     legalName: z.string().trim().min(3, 'Enter the registered name.').max(160),
     tradingName: text(160).default(''),
+    // Optional: derived from the legal name when not given. Can be changed later in organisation settings.
     shortName: z
       .string()
       .trim()
       .toUpperCase()
-      .regex(/^[A-Z0-9]{2,4}$/, 'Use 2–4 letters or digits.'),
+      .regex(/^[A-Z0-9]{2,4}$/, 'Use 2–4 letters or digits.')
+      .optional(),
     registrationNumber: text(60).default(''),
     taxNumber: text(60).default(''),
     industry: z.enum(INDUSTRIES),
     address: text(300).default(''),
-    city: req(80, 'Enter the city.'),
+    city: text(80).default(''),
     country: text(80).default('Zimbabwe'),
     phone: text(40).default(''),
     email: z.email('Enter a valid email address.'),
@@ -66,12 +71,42 @@ async function newVerificationToken(tx: Tx, env: Env, user: { id: string; email:
   const token = newToken();
   await tx.emailToken.updateMany({ where: { userId: user.id, purpose: 'verify_email', usedAt: null }, data: { usedAt: new Date() } });
   await tx.emailToken.create({ data: { userId: user.id, purpose: 'verify_email', tokenHash: sha256(token), expiresAt: new Date(Date.now() + env.VERIFICATION_TTL_HOURS * 3_600_000) } });
-  return queueEmail(tx, env, { to: user.email, template: 'verify_email', subject: 'Confirm your CHENGETA Compliance account', organisationId, link: `${env.WEB_ORIGIN}/activate?token=${token}` });
+  return queueEmail(tx, env, { to: user.email, template: 'verify_email', subject: 'Confirm your CHENGETA Compliance account', organisationId, link: `${env.WEB_ORIGIN}/register/verify?token=${token}` });
 }
 
 /** Public account routes: registration, email verification, invitation acceptance. Mounted before requireAuth. */
 export function accountRoutes(db: Db, env: Env): Router {
   const r = Router();
+
+  /**
+   * Public plan catalogue for the website: names, limits, modules and trial
+   * length from the live plans. Prices are included only when the deployment
+   * has published them (PUBLIC_PRICES_PUBLISHED); otherwise they are null and
+   * the site says "Pricing to be confirmed". Nothing internal is exposed.
+   */
+  r.get('/public/plans', async (_q, res) => {
+    const plans = await db.plan.findMany({ where: { active: true } });
+    const rank = (c: string) => ['starter', 'professional', 'business', 'enterprise'].indexOf(c);
+    const data: PublicPlan[] = plans
+      .sort((a, b) => rank(a.code) - rank(b.code))
+      .map((p) => ({
+        code: p.code,
+        name: p.name,
+        description: p.description,
+        currency: env.PUBLIC_PRICES_PUBLISHED ? (p.currency ?? 'USD') : null,
+        monthlyPriceMinor: env.PUBLIC_PRICES_PUBLISHED && !p.customAgreement ? p.priceMinor : null,
+        annualPriceMinor: env.PUBLIC_PRICES_PUBLISHED && !p.customAgreement ? p.annualPriceMinor : null,
+        pricesPublished: env.PUBLIC_PRICES_PUBLISHED,
+        includedVehicles: p.maxVehicles,
+        includedUsers: p.maxUsers,
+        modules: normaliseModules(p.features),
+        customAgreement: p.customAgreement,
+        trialDays: p.customAgreement ? 0 : p.trialDays,
+        selfServiceTrial: !p.customAgreement && p.trialDays > 0,
+      }));
+    res.set('Cache-Control', 'public, max-age=300');
+    res.json({ data });
+  });
 
   /**
    * Registers an organisation, its first administrator and a trial, in one
@@ -95,7 +130,7 @@ export function accountRoutes(db: Db, env: Env): Router {
           const user = await db.user.findUnique({ where: { id: prior.userId } });
           if (!user || user.email !== a.email) throw new HttpError(409, 'idempotency_key_reused', 'This Idempotency-Key was used for a different registration.');
           const org = await db.organisation.findUniqueOrThrow({ where: { id: prior.organisationId }, include: { subscription: { include: { plan: true } } } });
-          res.status(200).json({ data: { organisation: orgDto(org, org.subscription?.plan.name ?? ''), replayed: true, verification: { emailSent: false, link: null } } });
+          res.status(200).json({ data: { organisation: orgDto(org, org.subscription?.plan.name ?? ''), replayed: true, verification: { emailSent: false, link: null }, activation: { status: org.accountStatus === 'pending_activation' ? 'pending_verification' : org.accountStatus === 'pending_review' ? 'pending_review' : 'active', trialDays: null } } });
           return;
         }
       }
@@ -118,6 +153,7 @@ export function accountRoutes(db: Db, env: Env): Router {
 
       const passwordHash = await hashPassword(a.password);
       const name = `${a.firstName} ${a.lastName}`;
+      const signals = await registrationSignals(db, a.email, q.ip ?? null);
       let result;
       try {
         result = await serial(db, async (tx) => {
@@ -125,12 +161,29 @@ export function accountRoutes(db: Db, env: Env): Router {
           const late = await duplicateErrors(tx);
           if (Object.keys(late).length) throw new HttpError(409, 'already_registered', 'This organisation or administrator is already registered.', late);
           const now = new Date();
+          // The organisation waits for the administrator to confirm their email.
+          // No subscription and no trial exist until then (see trial.ts).
           const org = await tx.organisation.create({
-            data: { name: o.legalName, shortName: o.shortName, industry: o.industry, city: o.city, country: o.country || 'Zimbabwe', fleetSize: o.fleetSize, normalisedName: normalised, registrationNumber: regNo },
+            data: {
+              name: o.legalName,
+              shortName: o.shortName ?? shortCodeFor(o.legalName),
+              industry: o.industry,
+              city: o.city,
+              country: o.country || 'Zimbabwe',
+              fleetSize: o.fleetSize,
+              normalisedName: normalised,
+              registrationNumber: regNo,
+              accountStatus: 'pending_activation',
+              requestedPlanCode: plan.code,
+              registrationEmailDomain: signals.domain,
+              registrationIp: q.ip ?? null,
+              trialRiskFlags: signals.flags,
+              trialReview: signals.decision === 'review' ? 'pending' : 'none',
+            },
           });
           const settings: OrganisationSettings = {
             ...createDefaultSettings({ legalName: o.legalName, tradingName: o.tradingName || o.legalName, registrationNumber: o.registrationNumber, taxNumber: o.taxNumber, industry: o.industry, address: o.address, city: o.city, country: o.country || 'Zimbabwe', phone: o.phone, email: o.email }, now),
-            departments: [...new Set(o.departments.filter(Boolean))],
+            departments: [...new Set((o.departments.length ? o.departments : ['Operations']).filter(Boolean))],
             branches: [...new Set(o.branches.filter(Boolean))],
             updatedBy: name,
             onboarding: { completedSteps: [1, 2, 3, 4, 5, 6], skippedSteps: [], completedAt: null },
@@ -139,11 +192,9 @@ export function accountRoutes(db: Db, env: Env): Router {
           // A public registration never creates CHENGETA staff: platformAdmin and platformRole are fixed here.
           const user = await tx.user.create({ data: { email: a.email, firstName: a.firstName, lastName: a.lastName, jobTitle: a.jobTitle || 'Organisation Administrator', passwordHash, platformAdmin: false, platformRole: null, status: 'active', emailVerifiedAt: null } });
           await tx.membership.create({ data: { userId: user.id, organisationId: org.id, role: 'organisation_admin' } });
-          const trialEnds = new Date(now.getTime() + plan.trialDays * DAY);
-          await tx.subscription.create({ data: { organisationId: org.id, planId: plan.id, status: 'trialing', trialEndsAt: trialEnds, currentPeriodStart: now, currentPeriodEnd: trialEnds } });
-          await subEvent(tx, org.id, name, 'trial_started', `${plan.name} trial started (${plan.trialDays} days).`);
-          await tx.auditEvent.create({ data: { organisationId: org.id, entity: 'organisation', entityId: org.id, action: 'created', summary: `registered ${org.name} and started a ${plan.name} trial.`, actorId: user.id, actor: name, actorRole: ROLE_LABEL.organisation_admin, ip: q.ip ?? null } });
-          await tx.platformAuditEvent.create({ data: { actorId: user.id, actor: name, action: 'organisation_registered', organisationId: org.id, summary: `Registered ${org.name} on a ${plan.name} trial.` } });
+          await tx.auditEvent.create({ data: { organisationId: org.id, entity: 'organisation', entityId: org.id, action: 'created', summary: `registered ${org.name}. The ${plan.name} free trial starts when the administrator confirms their email address.`, actorId: user.id, actor: name, actorRole: ROLE_LABEL.organisation_admin, ip: q.ip ?? null } });
+          await tx.platformAuditEvent.create({ data: { actorId: user.id, actor: name, action: 'organisation_registered', organisationId: org.id, summary: `Registered ${org.name} (${plan.name} trial requested; awaiting email confirmation${signals.flags.length ? `; review signals: ${signals.flags.join(', ')}` : ''}).` } });
+          if (signals.decision === 'review') await securityEvent(tx, q, { type: 'trial_registration_flagged', severity: 'warning', summary: `Registration of ${org.name} by ${a.email} needs review before its trial starts (${signals.flags.join(', ')}).`, email: a.email, detail: { flags: signals.flags, organisationId: org.id } });
           if (key) await tx.registrationAttempt.create({ data: { idempotencyKey: key, organisationId: org.id, userId: user.id } });
           const verification = await newVerificationToken(tx, env, user, org.id);
           return { org, verification };
@@ -152,18 +203,65 @@ export function accountRoutes(db: Db, env: Env): Router {
         if ((e as { code?: string }).code === 'P2002') throw new HttpError(409, 'already_registered', 'This organisation or administrator is already registered.');
         throw e;
       }
-      res.status(201).json({ data: { organisation: orgDto(result.org, plan.name), replayed: false, verification: result.verification } });
+      res.status(201).json({ data: { organisation: orgDto(result.org, plan.name), replayed: false, verification: result.verification, activation: { status: 'pending_verification', trialDays: plan.trialDays } } });
     },
   );
 
-  /** Confirms an email address from the activation link. Tokens are single-use and expire. */
+  /**
+   * Confirms an email address from the activation link. Tokens are single-use
+   * and expire. For the administrator who registered an organisation this is
+   * also the activation: the free trial starts now (server time), unless the
+   * registration was flagged for review. Submitting the registration form
+   * alone never starts a trial.
+   */
   r.post('/auth/activate', async (q, res) => {
     const { token } = parse(z.object({ token: z.string().min(20).max(200) }), q.body);
-    const row = await db.emailToken.findUnique({ where: { tokenHash: sha256(token) } });
-    if (!row || row.purpose !== 'verify_email' || row.usedAt || row.expiresAt <= new Date()) throw new HttpError(400, 'invalid_token', 'This activation link is invalid or has expired. Sign in and ask for a new one.');
-    await db.$transaction([db.emailToken.update({ where: { id: row.id }, data: { usedAt: new Date() } }), db.user.update({ where: { id: row.userId }, data: { emailVerifiedAt: new Date() } })]);
-    res.status(204).end();
+    const result = await serial(db, async (tx) => {
+      const row = await tx.emailToken.findUnique({ where: { tokenHash: sha256(token) } });
+      if (!row || row.purpose !== 'verify_email' || row.usedAt || row.expiresAt <= new Date()) throw new HttpError(400, 'invalid_token', 'This activation link is invalid, has been used or has expired. Ask for a new one from the sign-in page.');
+      const now = new Date();
+      // Claimed with a guard so two simultaneous clicks cannot both proceed.
+      const claimed = await tx.emailToken.updateMany({ where: { id: row.id, usedAt: null }, data: { usedAt: now } });
+      if (claimed.count !== 1) throw new HttpError(400, 'invalid_token', 'This activation link has already been used.');
+      const user = await tx.user.update({ where: { id: row.userId }, data: { emailVerifiedAt: now } });
+      const organisations = await activateRegisteredOrganisations(tx, user, now);
+      return { organisations };
+    });
+    const first = result.organisations[0];
+    res.json({
+      data: {
+        emailVerified: true,
+        organisation: first
+          ? { id: first.organisationId, status: first.status, trial: first.trial ? { planName: first.trial.planName, days: first.trial.days, startsAt: first.trial.startsAt.toISOString(), endsAt: first.trial.endsAt.toISOString() } : null }
+          : null,
+      },
+    });
   });
+
+  /**
+   * Sends a new verification link to an account that has not confirmed its
+   * email. The answer is the same whether or not the account exists, so the
+   * form cannot be used to discover accounts.
+   */
+  r.post(
+    '/auth/verification/resend',
+    rateLimit({ windowMs: 3_600_000, max: env.REGISTRATION_RATE_LIMIT_PER_HOUR, key: (q) => `verify-resend:${q.ip}`, code: 'verification_rate_limited' }),
+    async (q, res) => {
+      const { email } = parse(z.object({ email: z.email('Enter a valid email address.').transform((e) => e.trim().toLowerCase()) }), q.body);
+      const user = await db.user.findUnique({ where: { email } });
+      let link: string | null = null;
+      if (user && !user.emailVerifiedAt && !user.platformAdmin && user.status === 'active') {
+        // At most one new link per account every two minutes, while that link still works.
+        const now = new Date();
+        const recent = await db.emailToken.findFirst({ where: { userId: user.id, purpose: 'verify_email', usedAt: null, expiresAt: { gt: now }, createdAt: { gt: new Date(now.getTime() - 120_000) } } });
+        if (!recent) {
+          const m = await db.membership.findFirst({ where: { userId: user.id }, select: { organisationId: true } });
+          link = (await serial(db, (tx) => newVerificationToken(tx, env, user, m?.organisationId ?? null))).link;
+        }
+      }
+      res.status(202).json({ data: { emailSent: false, link } });
+    },
+  );
 
   const findInvitation = async (token: string) => {
     const inv = await db.invitation.findUnique({ where: { tokenHash: sha256(token) } });
@@ -215,6 +313,7 @@ export function accountRoutes(db: Db, env: Env): Router {
         link = await serial(db, async (tx) => {
           await tx.emailToken.updateMany({ where: { userId: user.id, purpose: 'reset_password', usedAt: null }, data: { usedAt: new Date() } });
           await tx.emailToken.create({ data: { userId: user.id, purpose: 'reset_password', tokenHash: sha256(token), expiresAt: new Date(Date.now() + 3_600_000) } });
+          await securityEvent(tx, q, { type: 'password_reset_requested', severity: user.platformAdmin ? 'high' : 'warning', summary: `Password reset link requested for ${user.email}.`, userId: user.id, email: user.email });
           return (await queueEmail(tx, env, { to: user.email, template: 'verify_email', subject: 'Reset your CHENGETA Compliance password', link: `${env.WEB_ORIGIN}/reset-password?token=${token}` })).link;
         });
       }
@@ -233,7 +332,9 @@ export function accountRoutes(db: Db, env: Env): Router {
       if (u.status === 'deactivated') throw new HttpError(400, 'invalid_token', 'This reset link is invalid or has expired.');
       await tx.emailToken.update({ where: { id: row.id }, data: { usedAt: new Date() } });
       await tx.user.update({ where: { id: u.id }, data: { passwordHash: hash, failedLogins: 0, lockedUntil: null, ...(row.purpose === 'set_password' ? { status: 'active', emailVerifiedAt: new Date() } : {}) } });
-      await tx.session.updateMany({ where: { userId: u.id, revokedAt: null }, data: { revokedAt: new Date() } });
+      const ended = await tx.session.updateMany({ where: { userId: u.id, revokedAt: null }, data: { revokedAt: new Date() } });
+      await securityEvent(tx, q, { type: 'password_reset_completed', severity: u.platformAdmin ? 'high' : 'warning', summary: `${row.purpose === 'set_password' ? 'First password set' : 'Password reset'} for ${u.email}; ${ended.count} session(s) ended.${u.platformAdmin ? ' Two-step verification is still required at sign-in.' : ''}`, userId: u.id, email: u.email });
+      await queueSecurityNotice(tx, env, u.email, row.purpose === 'set_password' ? 'Your CHENGETA password was set' : 'Your CHENGETA password was changed');
     });
     res.status(204).end();
   });

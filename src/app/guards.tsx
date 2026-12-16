@@ -20,3 +20,4 @@ export function RequirePlatformAdmin({ children }: { children: ReactNode }) {
   if (!isPlatformAdmin) return <Navigate to={ROUTES.accessDenied} replace />;
   return <>{children}</>;
 }
+

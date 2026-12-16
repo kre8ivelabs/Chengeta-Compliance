@@ -26,6 +26,9 @@ import {
   type SubWithPlan,
 } from '../commercial.ts';
 import { downgradeBlockers, planRank, subscriptionCharge } from '../../../src/domain/entitlements.ts';
+import { trialDaysRemaining } from '../../../src/domain/trial.ts';
+import { getOrganisationEntitlements } from '../access/entitlements.ts';
+import type { TrialStatus } from '../../../src/types/trial.ts';
 import type { BillingOverview, BillingPeriod, CustomTerms, PlanCode } from '../../../src/types/commercial.ts';
 
 const PERIOD = z.enum(['monthly', 'annual']);
@@ -169,6 +172,26 @@ export function billingRoutes(db: Db): Router {
    * current prices. The subscription becomes active only when CHENGETA
    * confirms payment of that invoice.
    */
+  /**
+   * The organisation's trial, for every member (the trial banner). Dates and
+   * days remaining are computed here; the browser only displays them.
+   */
+  r.get('/trial', async (req, res) => {
+    const t = tenantOf(req);
+    const sub = await currentSubscription(db, t.orgId);
+    const e = await getOrganisationEntitlements(db, t.orgId);
+    const status: TrialStatus['status'] = sub?.trialStartedAt && (sub.status === 'trialing' || sub.status === 'expired') ? sub.status : 'none';
+    const data: TrialStatus = {
+      status,
+      planName: sub?.plan.name ?? '',
+      startedAt: sub?.trialStartedAt?.toISOString() ?? null,
+      endsAt: status === 'none' ? null : (sub?.trialEndsAt?.toISOString() ?? null),
+      daysRemaining: status === 'trialing' ? trialDaysRemaining(sub!.trialEndsAt) : 0,
+      modules: e.entitled,
+    };
+    res.json({ data });
+  });
+
   r.post('/billing/activate', async (req, res) => {
     const t = manager(req);
     const body = parse(z.object({ billingPeriod: PERIOD.optional() }), req.body ?? {});

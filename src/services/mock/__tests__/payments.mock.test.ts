@@ -43,7 +43,9 @@ const ORG = 'org-demo-haulage';
 const OTHER = 'org-demo-mining';
 
 async function signIn(email: string) {
-  await m.auth.mockAuthService.login({ email, password: 'demo-password', rememberMe: false });
+  const r = await m.auth.mockAuthService.login({ email, password: 'demo-password', rememberMe: false });
+  // Staff complete the (demonstration) second step, as the sign-in page does.
+  if (r.kind === 'mfa') await m.auth.mockAuthService.verifyMfa({ code: '123456' });
 }
 
 beforeAll(async () => {

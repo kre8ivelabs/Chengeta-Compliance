@@ -46,7 +46,7 @@ async function main() {
   const professional = await db.plan.findUniqueOrThrow({ where: { code: 'professional' } });
 
   // One CHENGETA staff account per platform role (sample accounts for development and staging).
-  for (const [prefix, role] of [['platform.admin', 'super_admin'], ['platform.operations', 'operations_admin'], ['platform.finance', 'finance_admin'], ['platform.support', 'support_officer'], ['platform.auditor', 'auditor']] as const) {
+  for (const [prefix, role] of [['platform.admin', 'super_admin'], ['platform.operations', 'operations_admin'], ['platform.developer', 'developer'], ['platform.finance', 'finance_admin'], ['platform.support', 'support_officer'], ['platform.auditor', 'auditor']] as const) {
     const email = `${prefix}@chengeta.example`;
     await db.user.upsert({
       where: { email },

@@ -25,14 +25,18 @@ import type { PlatformOrganisationRow, SupportTicket, TicketPriority, TicketStat
 import { formatDate, formatDateTime } from '@/utils/format';
 import { SimpleTable } from '@/features/payments/parts';
 import { PricingAdmin } from './PricingAdmin';
+import { Elevations, SecurityEvents, StaffSecurity, TechnicalStatusPanel } from './PlatformSecurity';
+import { useAuth } from '@/app/contexts/AuthContext';
 import { OrganisationEntitlementsModal, PlatformEntitlements } from './PlatformEntitlements';
 import { PlatformInvoices, PlatformPayments } from './PlatformBilling';
+import { PlatformTrials } from './PlatformTrials';
 
-const TABS = ['organisations', 'entitlements', 'pricing', 'invoices', 'payments', 'support', 'access', 'users', 'health', 'audit'] as const;
+export const TABS = ['organisations', 'trials', 'entitlements', 'pricing', 'invoices', 'payments', 'support', 'access', 'users', 'security', 'health', 'technical', 'audit'] as const;
 type Tab = (typeof TABS)[number];
 /** Which platform permission shows each tab. Display only: the API enforces the same permissions. */
-const TAB_PERMISSION: Record<Tab, PlatformPermission> = {
+const TAB_PERMISSION: Record<Tab, PlatformPermission | PlatformPermission[]> = {
   organisations: 'platform:organisations:read',
+  trials: 'platform:organisations:read',
   entitlements: 'platform:organisations:read',
   pricing: 'platform:pricing:manage',
   invoices: 'platform:billing:read',
@@ -40,7 +44,10 @@ const TAB_PERMISSION: Record<Tab, PlatformPermission> = {
   support: 'platform:support:read',
   access: 'platform:support_access:request',
   users: 'platform:users:manage',
+  // Security monitoring, or (Platform Developers) their own elevation requests.
+  security: ['platform:security:read', 'platform:elevation:request'],
   health: 'platform:health:read',
+  technical: 'platform:technical:read',
   audit: 'platform:audit:read',
 };
 const HEALTH_TONE = { ok: 'success', degraded: 'warning', not_configured: 'neutral', demonstration: 'warning' } as const;
@@ -583,10 +590,12 @@ function StaffModal({ user, onClose }: { user: StaffAccount | null; onClose: () 
 
 export default function PlatformPage() {
   const me = usePlatformMe();
+  const { user } = useAuth();
   const [tab, setTab] = useTabParam(TABS, 'organisations');
   const items = (
     [
       { value: 'organisations', label: 'Organisations' },
+      { value: 'trials', label: 'Free trials' },
       { value: 'entitlements', label: 'Modules & access' },
       { value: 'pricing', label: 'Plans & pricing' },
       { value: 'invoices', label: 'Invoices' },
@@ -594,19 +603,23 @@ export default function PlatformPage() {
       { value: 'support', label: 'Support queue' },
       { value: 'access', label: 'Support access' },
       { value: 'users', label: 'Staff' },
+      { value: 'security', label: 'Security' },
       { value: 'health', label: 'Health' },
+      { value: 'technical', label: 'Technical' },
       { value: 'audit', label: 'Audit' },
     ] as { value: Tab; label: string }[]
-  ).filter((t) => me.data?.permissions.includes(TAB_PERMISSION[t.value]));
+  ).filter((t) => [TAB_PERMISSION[t.value]].flat().some((p) => me.data?.permissions.includes(p)));
+  const has = (p: PlatformPermission) => !!me.data?.permissions.includes(p);
   if (me.isError) return <ErrorState message={errorMessage(me.error)} onRetry={() => void me.refetch()} />;
   if (!me.data) return <PageSkeleton />;
   const current = items.some((i) => i.value === tab) ? tab : (items[0]?.value ?? 'organisations');
   return (
     <div className="space-y-6">
-      <PageHeader title="Platform administration" description={`CHENGETA staff only. Signed in as ${me.data.label}.`} />
+      <PageHeader title="Platform control centre" description={`CHENGETA staff only. Signed in as ${me.data.label}.${user?.elevatedPermissions?.length ? ' Elevated access is active and every request is recorded.' : ''}`} />
       <Tabs label="Platform sections" value={current} onChange={setTab} items={items} />
       <div id={`${current}-panel`} role="tabpanel">
         {current === 'organisations' && <Organisations />}
+        {current === 'trials' && <PlatformTrials canManage={has('platform:subscriptions:manage')} canBill={has('platform:billing:manage')} />}
         {current === 'entitlements' && <PlatformEntitlements />}
         {current === 'pricing' && <PricingAdmin />}
         {current === 'invoices' && <PlatformInvoices />}
@@ -614,7 +627,15 @@ export default function PlatformPage() {
         {current === 'support' && <SupportQueue />}
         {current === 'access' && <SupportAccess />}
         {current === 'users' && <StaffAccounts />}
+        {current === 'security' && (
+          <div className="space-y-5">
+            {has('platform:security:read') && <SecurityEvents />}
+            {has('platform:security:read') && <StaffSecurity canManage={has('platform:security:manage')} />}
+            <Elevations canRequest={has('platform:elevation:request')} canDecide={has('platform:security:manage')} myId={user?.id} />
+          </div>
+        )}
         {current === 'health' && <Health />}
+        {current === 'technical' && <TechnicalStatusPanel />}
         {current === 'audit' && <Audit />}
       </div>
     </div>

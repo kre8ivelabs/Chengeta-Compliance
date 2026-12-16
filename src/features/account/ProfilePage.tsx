@@ -9,6 +9,7 @@ import { Avatar } from '@/components/ui/Avatar';
 import { Badge } from '@/components/ui/Badge';
 import { ButtonLink } from '@/components/ui/ButtonLink';
 import { formatDateTime } from '@/utils/format';
+import { SignInSecurity } from './SignInSecurity';
 
 export default function ProfilePage() {
   const { user, isPlatformAdmin } = useAuth();
@@ -76,6 +77,7 @@ export default function ProfilePage() {
             </CardBody>
           </Card>
         </div>
+        <SignInSecurity />
       </div>
     </div>
   );

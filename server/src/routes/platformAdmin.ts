@@ -13,10 +13,13 @@ import { balanceOf, commercialSettings, effectiveModules, invoiceDto, planDto, p
 import { loadSettings } from '../evaluation.ts';
 import { loadTickets, STAFF_TRANSITIONS, TICKET_STATUS_LABEL, ticketEvent } from '../support.ts';
 import { queueEmail } from '../email.ts';
+import { requireRecentAuth } from '../middleware/auth.ts';
+import { securityEvent } from '../auth/events.ts';
 import { addPeriod, ALL_MODULES } from '../../../src/domain/entitlements.ts';
 import { LEGACY_MODULE_MAP, isModuleId, normaliseModules } from '../../../src/domain/modules.ts';
 import { writeAccessAudit } from '../access/audit.ts';
 import { getOrganisationEntitlements } from '../access/entitlements.ts';
+import { runTrialReminders } from '../trial.ts';
 import { PLATFORM_ROLE_LABEL, PLATFORM_ROLE_PERMISSIONS, PLATFORM_ROLES, isPlatformStaffRole, platformRoleHas } from '../../../src/domain/platformPermissions.ts';
 import type { BillingPeriod, ModuleKey, PlatformAuditEntry, PlatformOrganisationRow, PlatformOverview, SupportAccessRequest, SupportGrant, SystemHealthCheck, TicketStatus } from '../../../src/types/commercial.ts';
 
@@ -40,7 +43,7 @@ export function platformAdminRoutes(db: Db, env: Env): Router {
   r.get('/me', (req, res) => {
     const a = authOf(req);
     if (!a.platformAdmin || !isPlatformStaffRole(a.platformRole)) throw forbidden('CHENGETA staff only.');
-    res.json({ data: { role: a.platformRole, label: PLATFORM_ROLE_LABEL[a.platformRole], permissions: PLATFORM_ROLE_PERMISSIONS[a.platformRole] } });
+    res.json({ data: { role: a.platformRole, label: PLATFORM_ROLE_LABEL[a.platformRole], permissions: [...new Set([...PLATFORM_ROLE_PERMISSIONS[a.platformRole], ...a.elevated])] } });
   });
 
   // ------------------------------------------------------------------ organisations
@@ -200,6 +203,8 @@ export function platformAdminRoutes(db: Db, env: Env): Router {
       const org = await tx.organisation.findUnique({ where: { id } });
       if (!org) throw notFound('Organisation');
       if (org.accountStatus === body.status) throw conflict(`The organisation is already ${body.status}.`);
+      // A registration waiting for verification or review is activated only by starting its trial (Trials), never by a status change.
+      if (org.accountStatus !== 'active' && org.accountStatus !== 'suspended') throw conflict('This organisation has not been activated yet. Use Trials to review it.');
       await tx.organisation.update({ where: { id }, data: { accountStatus: body.status, suspendedReason: body.status === 'suspended' ? why : null } });
       await platformAudit(tx, a, body.status === 'suspended' ? 'organisation_suspended' : 'organisation_reactivated', id, `${body.status === 'suspended' ? 'Suspended' : 'Reactivated'} ${org.name}: ${why}`);
       await writeAccessAudit(tx, req, { organisationId: id, action: 'subscription_access_changed', resourceType: 'organisation_account', resourceId: id, before: { accountStatus: org.accountStatus }, after: { accountStatus: body.status }, reason: why });
@@ -262,7 +267,8 @@ export function platformAdminRoutes(db: Db, env: Env): Router {
           if (sub.status !== 'trialing' && sub.status !== 'expired') throw conflict('Only a trial can be extended.');
           const base = sub.trialEndsAt && sub.trialEndsAt > new Date() ? sub.trialEndsAt : new Date();
           const ends = new Date(base.getTime() + body.days * DAY);
-          await tx.subscription.update({ where: { id: sub.id }, data: { status: 'trialing', trialEndsAt: ends, currentPeriodEnd: ends, version: { increment: 1 } } });
+          // Reminders start again for the new end date.
+          await tx.subscription.update({ where: { id: sub.id }, data: { status: 'trialing', trialEndsAt: ends, currentPeriodEnd: ends, trialRemindersSent: [], version: { increment: 1 } } });
           summary = `Extended the trial by ${body.days} days to ${ends.toISOString().slice(0, 10)}`;
           break;
         }
@@ -323,8 +329,9 @@ export function platformAdminRoutes(db: Db, env: Env): Router {
     const a = requirePlatform(req, 'platform:subscriptions:manage');
     const subs = await db.subscription.findMany({ select: { organisationId: true } });
     for (const s of subs) await serial(db, (tx) => syncSubscription(tx, s.organisationId));
-    await platformAudit(db, a, 'subscription_cycle_run', null, `Ran the subscription cycle for ${subs.length} organisations.`);
-    res.json({ data: { organisations: subs.length } });
+    const reminders = await runTrialReminders(db, env);
+    await platformAudit(db, a, 'subscription_cycle_run', null, `Ran the subscription cycle for ${subs.length} organisations; ${reminders} trial reminder(s) recorded.`);
+    res.json({ data: { organisations: subs.length, trialReminders: reminders } });
   });
 
   // ------------------------------------------------------------------ pricing
@@ -672,6 +679,7 @@ export function platformAdminRoutes(db: Db, env: Env): Router {
   /** Creates a CHENGETA staff account. The person sets their password through the returned one-time link. */
   r.post('/users', async (req, res) => {
     const a = requirePlatform(req, 'platform:users:manage');
+    requireRecentAuth(req, env);
     const body = parse(z.object({ email: z.email().transform((e) => e.trim().toLowerCase()), firstName: z.string().trim().min(1).max(60), lastName: z.string().trim().min(1).max(60), role: z.enum(PLATFORM_ROLES), reason }), req.body);
     const why = requireReason(body.reason);
     if (await db.user.findUnique({ where: { email: body.email } })) throw conflict('An account with this email already exists. Customer accounts cannot be turned into staff accounts.');
@@ -681,6 +689,7 @@ export function platformAdminRoutes(db: Db, env: Env): Router {
       await tx.emailToken.create({ data: { userId: u.id, purpose: 'set_password', tokenHash: sha256(token), expiresAt: new Date(Date.now() + 3 * DAY) } });
       await queueEmail(tx, env, { to: u.email, template: 'invitation', subject: 'Your CHENGETA staff account', link: '' });
       await platformAudit(tx, a, 'platform_user_created', null, `Created staff account ${u.email} as ${PLATFORM_ROLE_LABEL[body.role]}: ${why}`);
+      await securityEvent(tx, req, { type: 'staff_account_created', severity: body.role === 'super_admin' ? 'critical' : 'high', summary: `${a.email} created staff account ${u.email} as ${PLATFORM_ROLE_LABEL[body.role]}. Reason: ${why}`, userId: u.id, email: u.email, actorId: a.userId });
       return { id: u.id, email: u.email, role: body.role, setPasswordUrl: `${env.WEB_ORIGIN}/reset-password?token=${token}`, emailSent: false as const };
     });
     res.status(201).json({ data: out });
@@ -688,6 +697,7 @@ export function platformAdminRoutes(db: Db, env: Env): Router {
 
   r.patch('/users/:id', async (req, res) => {
     const a = requirePlatform(req, 'platform:users:manage');
+    requireRecentAuth(req, env);
     const id = parse(uuid, req.params.id);
     const body = parse(z.object({ role: z.enum(PLATFORM_ROLES).optional(), status: z.enum(['active', 'deactivated']).optional(), reason }).refine((b) => b.role || b.status, 'Nothing to change.'), req.body);
     const why = requireReason(body.reason);
@@ -700,6 +710,15 @@ export function platformAdminRoutes(db: Db, env: Env): Router {
       if (losesSuper && (await tx.user.count({ where: { platformAdmin: true, platformRole: 'super_admin', status: 'active' } })) <= 1) throw conflict('At least one active super administrator must remain.');
       await tx.user.update({ where: { id }, data: { ...(body.role ? { platformRole: body.role } : {}), ...(body.status ? { status: body.status } : {}) } });
       if (body.status === 'deactivated') await tx.session.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date() } });
+      // A role change ends the person's sessions, so the new permissions apply from their next sign-in.
+      if (body.role && body.role !== u.platformRole) {
+        await tx.session.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date() } });
+        await tx.platformElevation.updateMany({ where: { userId: id, status: { in: ['pending', 'approved'] }, revokedAt: null }, data: { status: 'revoked', revokedAt: new Date() } });
+        await securityEvent(tx, req, { type: 'role_changed', severity: body.role === 'super_admin' || u.platformRole === 'super_admin' ? 'critical' : 'high', summary: `${a.email} changed ${u.email} from ${isPlatformStaffRole(u.platformRole) ? PLATFORM_ROLE_LABEL[u.platformRole] : 'no role'} to ${PLATFORM_ROLE_LABEL[body.role]}. Reason: ${why}`, userId: id, email: u.email, actorId: a.userId });
+      }
+      if (body.status && body.status !== u.status) {
+        await securityEvent(tx, req, { type: 'account_status_changed', severity: 'high', summary: `${a.email} set staff account ${u.email} to ${body.status}. Reason: ${why}`, userId: id, email: u.email, actorId: a.userId });
+      }
       await platformAudit(tx, a, 'platform_user_changed', null, `Changed staff account ${u.email}: ${[body.role && `role ${PLATFORM_ROLE_LABEL[body.role]}`, body.status && `status ${body.status}`].filter(Boolean).join(', ')}. Reason: ${why}`);
     });
     res.status(204).end();

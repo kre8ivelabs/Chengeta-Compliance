@@ -72,6 +72,7 @@ export function subscriptionDto(s: SubWithPlan): Subscription {
     status: s.status as Subscription['status'],
     billingPeriod: s.billingPeriod as BillingPeriod,
     trialEndsAt: iso(s.trialEndsAt),
+    trialStartedAt: iso(s.trialStartedAt),
     currentPeriodStart: s.currentPeriodStart.toISOString(),
     currentPeriodEnd: iso(s.currentPeriodEnd) ?? iso(s.trialEndsAt) ?? s.currentPeriodStart.toISOString(),
     scheduledChange: (s.scheduledChange as Subscription['scheduledChange']) ?? null,

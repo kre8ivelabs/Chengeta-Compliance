@@ -1,4 +1,17 @@
 export const ROUTES = {
+  // Public website (same origin as the application)
+  home: '/',
+  product: '/product',
+  features: '/features',
+  solutions: '/solutions',
+  pricing: '/pricing',
+  about: '/about',
+  contact: '/contact',
+  faq: '/faq',
+  privacy: '/privacy',
+  terms: '/terms',
+  registerVerify: '/register/verify',
+
   login: '/login',
   forgotPassword: '/forgot-password',
   resetPassword: '/reset-password',

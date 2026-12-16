@@ -12,6 +12,7 @@ import type {
   Usage,
 } from '../types/commercial';
 import { DEFAULT_PLAN_MODULES, MODULES, MODULE_IDS, normaliseModules } from './modules';
+import { DEFAULT_TRIAL_DAYS } from './trial';
 
 /**
  * Plans, entitlements and subscription pricing. Used by the web app, the
@@ -42,7 +43,7 @@ export const DEFAULT_PLANS: Omit<PlanConfig, 'updatedAt' | 'updatedBy'>[] = [
     customAgreement: false,
     modules: [...STARTER],
     restrictions: ['No workflows, reports or analytics', 'No provider integrations'],
-    trialDays: 30,
+    trialDays: DEFAULT_TRIAL_DAYS,
     active: true,
     version: 1,
   },
@@ -59,7 +60,7 @@ export const DEFAULT_PLANS: Omit<PlanConfig, 'updatedAt' | 'updatedBy'>[] = [
     customAgreement: false,
     modules: [...PROFESSIONAL],
     restrictions: ['No finance analytics or compliance intelligence', 'No provider integrations'],
-    trialDays: 30,
+    trialDays: DEFAULT_TRIAL_DAYS,
     active: true,
     version: 1,
   },
@@ -76,7 +77,7 @@ export const DEFAULT_PLANS: Omit<PlanConfig, 'updatedAt' | 'updatedBy'>[] = [
     customAgreement: false,
     modules: [...BUSINESS],
     restrictions: ['No API access'],
-    trialDays: 30,
+    trialDays: DEFAULT_TRIAL_DAYS,
     active: true,
     version: 1,
   },
@@ -93,7 +94,7 @@ export const DEFAULT_PLANS: Omit<PlanConfig, 'updatedAt' | 'updatedBy'>[] = [
     customAgreement: true,
     modules: [...ENTERPRISE],
     restrictions: [],
-    trialDays: 30,
+    trialDays: DEFAULT_TRIAL_DAYS,
     active: true,
     version: 1,
   },

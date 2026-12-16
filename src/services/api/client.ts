@@ -9,6 +9,18 @@ interface RequestOptions {
   body?: unknown;
   signal?: AbortSignal;
   headers?: Record<string, string>;
+  /** Internal: set on the single retry after re-authentication. */
+  retried?: boolean;
+}
+
+/**
+ * Sensitive actions answer 403 "reauth_required" when the password (and
+ * code) were not confirmed recently. A registered handler asks the person to
+ * confirm, then the request is sent once more.
+ */
+let reauthHandler: (() => Promise<boolean>) | null = null;
+export function setReauthHandler(handler: (() => Promise<boolean>) | null): void {
+  reauthHandler = handler;
 }
 
 /** Listeners notified when the backend reports an expired session (HTTP 401). */
@@ -77,7 +89,10 @@ async function request<T>(method: string, path: string, opts: RequestOptions = {
     } catch {
       /* non-JSON error body */
     }
-    if (res.status === 401) unauthorisedListeners.forEach((l) => l());
+    if (res.status === 401 && !['mfa_required', 'mfa_locked', 'no_mfa_challenge', 'invalid_credentials'].includes(body.code)) unauthorisedListeners.forEach((l) => l());
+    if (res.status === 403 && body.code === 'reauth_required' && reauthHandler && !opts.retried && (await reauthHandler())) {
+      return request<T>(method, path, { ...opts, retried: true });
+    }
     throw new ApiError(res.status, body);
   }
 

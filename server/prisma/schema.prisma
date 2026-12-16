@@ -37,10 +37,28 @@ model Organisation {
   normalisedName     String?  @unique
   /// Company registration number, when given. Unique so a retry cannot register twice.
   registrationNumber String?  @unique
-  /// active | suspended. Suspension (by CHENGETA, with a reason) makes the account read-only.
+  /// pending_activation | pending_review | active | suspended. A self-registered organisation is
+  /// pending_activation until its first administrator confirms their email address; pending_review
+  /// while CHENGETA reviews trial-abuse signals. Suspension (by CHENGETA, with a reason) makes the
+  /// account read-only.
   accountStatus      String   @default("active")
   suspendedReason    String?
   createdAt          DateTime @default(now())
+  /// When the organisation was activated (email confirmed, trial started).
+  activatedAt        DateTime?
+  /// Plan chosen at registration for the free trial; the subscription is created at activation.
+  requestedPlanCode  String?
+  /// Lower-cased domain of the first administrator's email, for trial-abuse checks.
+  registrationEmailDomain String?
+  /// Network address of the registration request, kept as one signal among others.
+  registrationIp     String?
+  /// Trial-abuse signals found at registration (src/domain/trial.ts TrialRiskFlag).
+  trialRiskFlags     String[] @default([])
+  /// none | pending | approved | declined. Staff review of a flagged registration.
+  trialReview        String   @default("none")
+  trialReviewNote    String?
+  trialReviewedBy    String?
+  trialReviewedAt    DateTime?
 
   memberships          Membership[]
   vehicles             Vehicle[]
@@ -75,7 +93,7 @@ model User {
   passwordHash    String
   /// CHENGETA staff only. Gives no access to customer data on its own.
   platformAdmin   Boolean   @default(false)
-  /// super_admin | operations_admin | finance_admin | support_officer | auditor. Null for customers.
+  /// super_admin | operations_admin | developer | finance_admin | support_officer | auditor. Null for customers.
   platformRole    String?
   /// invited | pending_verification | active | deactivated
   status          String    @default("active")
@@ -85,8 +103,11 @@ model User {
   lastSignInAt    DateTime?
   createdAt       DateTime  @default(now())
 
-  memberships Membership[]
-  sessions    Session[]
+  memberships   Membership[]
+  sessions      Session[]
+  mfaFactors    MfaFactor[]
+  recoveryCodes MfaRecoveryCode[]
+  elevations    PlatformElevation[]
 }
 
 model Membership {
@@ -199,18 +220,103 @@ model AccessAuditEvent {
 }
 
 model Session {
-  id        String    @id @default(uuid())
+  id            String    @id @default(uuid())
   /// SHA-256 of the session token. The token itself is only ever in the cookie.
-  tokenHash String    @unique
+  tokenHash     String    @unique
+  userId        String
+  expiresAt     DateTime
+  revokedAt     DateTime?
+  createdAt     DateTime  @default(now())
+  ip            String?
+  userAgent     String?
+  /// full | mfa (password accepted, second factor pending) | mfa_enrolment (staff must enrol first).
+  /// Only "full" sessions authenticate API requests.
+  stage         String    @default("full")
+  mfaVerifiedAt DateTime?
+  /// Last password (and second-factor) confirmation, for sensitive actions.
+  reauthAt      DateTime?
+  lastSeenAt    DateTime?
+  /// Failed second-factor or re-authentication attempts on this session.
+  mfaFailures   Int       @default(0)
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/// A second factor. The TOTP secret is stored only encrypted (AES-256-GCM, MFA_SECRET_KEY).
+model MfaFactor {
+  id           String    @id @default(uuid())
+  userId       String
+  /// totp (WebAuthn is not implemented yet)
+  type         String
+  label        String    @default("Authenticator app")
+  secretEnc    String
+  createdAt    DateTime  @default(now())
+  confirmedAt  DateTime?
+  lastUsedAt   DateTime?
+  /// Last accepted 30-second step, so one code cannot be used twice.
+  lastUsedStep BigInt?
+  disabledAt   DateTime?
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/// One-time recovery codes. Only SHA-256 hashes are stored; the codes are shown once.
+model MfaRecoveryCode {
+  id        String    @id @default(uuid())
   userId    String
-  expiresAt DateTime
-  revokedAt DateTime?
+  codeHash  String    @unique
   createdAt DateTime  @default(now())
-  ip        String?
-  userAgent String?
+  usedAt    DateTime?
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+}
+
+/// Security monitoring trail (append-only at the database level). Never holds
+/// passwords, tokens, MFA codes or recovery codes.
+model SecurityEvent {
+  id        String   @id @default(uuid())
+  at        DateTime @default(now())
+  type      String
+  /// info | warning | high | critical
+  severity  String
+  userId    String?
+  email     String?
+  actorId   String?
+  sessionId String?
+  ip        String?
+  userAgent String?
+  requestId String?
+  summary   String
+  detail    Json?
+
+  @@index([at])
+  @@index([type, at])
+  @@index([userId, at])
+}
+
+/// Temporary, approved elevation of a Platform Developer's permissions.
+model PlatformElevation {
+  id           String    @id @default(uuid())
+  userId       String
+  permissions  String[]
+  reason       String
+  minutes      Int
+  /// pending | approved | rejected | revoked | expired (expired is derived from expiresAt)
+  status       String    @default("pending")
+  requestedAt  DateTime  @default(now())
+  decidedById  String?
+  decidedBy    String?
+  decidedAt    DateTime?
+  decisionNote String?
+  startsAt     DateTime?
+  expiresAt    DateTime?
+  revokedAt    DateTime?
+  user         User      @relation(fields: [userId], references: [id])
+
+  @@index([userId, status])
 }
 
 model Vehicle {
@@ -369,7 +475,7 @@ model Plan {
   additionalVehicleMinor Int?
   customAgreement        Boolean        @default(false)
   restrictions           String[]       @default([])
-  trialDays              Int            @default(30)
+  trialDays              Int            @default(14)
   /// Increases with every change. Invoices copy the lines and record the version used.
   version                Int            @default(1)
   updatedAt              DateTime       @default(now()) @updatedAt
@@ -385,6 +491,10 @@ model Subscription {
   status             String       @default("trialing")
   billingPeriod      String       @default("monthly")
   trialEndsAt        DateTime?
+  /// When the free trial started (activation). Null for subscriptions that never had a trial.
+  trialStartedAt     DateTime?
+  /// Trial reminders already sent, in days before the end (7, 3, 1); 0 is the expiry notice.
+  trialRemindersSent Int[]        @default([])
   currentPeriodStart DateTime     @default(now())
   currentPeriodEnd   DateTime?
   /// { planCode, billingPeriod, effectiveAt, requestedBy }
@@ -670,6 +780,8 @@ model CommercialSettings {
   pastDueGraceDays          Int      @default(14)
   /// Subscription lifecycle access policy (src/domain/access.ts). Null means the defaults.
   accessPolicy              Json?
+  /// Free-trial eligibility and abuse rules (src/domain/trial.ts). Null means the defaults.
+  trialPolicy               Json?
   manualPaymentInstructions String?
   version                   Int      @default(1)
   updatedAt                 DateTime @default(now()) @updatedAt

@@ -1,7 +1,17 @@
 import type { Request } from 'express';
 import type { Db } from '../db.ts';
 
-type Writer = Pick<Db, 'accessAuditEvent'>;
+type Writer = Pick<Db, 'accessAuditEvent' | 'securityEvent'>;
+
+/** Role and permission changes are also security events (src/auth/events.ts). */
+const SECURITY_MIRRORED: Record<string, 'role_changed' | 'account_status_changed'> = {
+  member_role_changed: 'role_changed',
+  member_deactivated: 'account_status_changed',
+  member_reactivated: 'account_status_changed',
+  role_created: 'role_changed',
+  role_permissions_changed: 'role_changed',
+  role_retired: 'role_changed',
+};
 
 export type AccessActorType = 'user' | 'platform_staff' | 'support' | 'system';
 
@@ -59,6 +69,20 @@ export async function writeAccessAudit(db: Writer, req: Request | null, e: Acces
       ip: req?.ip ?? null,
     },
   });
+  const mirrored = SECURITY_MIRRORED[e.action];
+  if (mirrored) {
+    await db.securityEvent.create({
+      data: {
+        type: mirrored,
+        severity: 'warning',
+        summary: `${actor.actor} — ${e.action.replace(/_/g, ' ')} (${e.resourceType}${e.resourceId ? ` ${e.resourceId}` : ''}) in organisation ${e.organisationId ?? req?.tenant?.orgId ?? 'n/a'}.`.slice(0, 500),
+        actorId: actor.actorId,
+        ip: req?.ip ?? null,
+        requestId: req?.requestId ?? null,
+        detail: { action: e.action, before: redact(e.before ?? null), after: redact(e.after ?? null) } as object,
+      },
+    });
+  }
 }
 
 /** Records a refused request. Never throws: a failure to record is logged and the refusal still stands. */

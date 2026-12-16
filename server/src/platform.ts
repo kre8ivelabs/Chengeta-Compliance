@@ -1,7 +1,7 @@
 import type { Request } from 'express';
 import { authOf, type AuthContext } from './context.ts';
 import { forbidden, invalid } from './errors.ts';
-import { platformRoleHas, type PlatformPermission, isPlatformStaffRole, PLATFORM_ROLE_LABEL } from '../../src/domain/platformPermissions.ts';
+import { platformAccessHas, type PlatformPermission, isPlatformStaffRole, PLATFORM_ROLE_LABEL } from '../../src/domain/platformPermissions.ts';
 
 type Tx = { platformAuditEvent: { create: (args: { data: { actorId: string; actor: string; action: string; organisationId: string | null; summary: string } }) => Promise<unknown> } };
 
@@ -9,7 +9,7 @@ type Tx = { platformAuditEvent: { create: (args: { data: { actorId: string; acto
 export function requirePlatform(req: Request, permission: PlatformPermission): AuthContext {
   const auth = authOf(req);
   if (!auth.platformAdmin || !isPlatformStaffRole(auth.platformRole)) throw forbidden('CHENGETA staff only.');
-  if (!platformRoleHas(auth.platformRole, permission)) throw forbidden(`Your platform role (${PLATFORM_ROLE_LABEL[auth.platformRole]}) does not allow this action.`);
+  if (!platformAccessHas(auth.platformRole, auth.elevated, permission)) throw forbidden(`Your platform role (${PLATFORM_ROLE_LABEL[auth.platformRole]}) does not allow this action.`);
   return auth;
 }
 

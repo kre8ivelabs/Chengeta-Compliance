@@ -12,7 +12,9 @@
     "db:migrate": "prisma migrate deploy",
     "db:migrate:dev": "prisma migrate dev",
     "db:seed": "tsx src/seed.ts",
-    "test": "vitest run"
+    "test": "vitest run",
+    "owner:bootstrap": "tsx src/scripts/owner.ts bootstrap",
+    "owner:recover": "tsx src/scripts/owner.ts recover"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.1",

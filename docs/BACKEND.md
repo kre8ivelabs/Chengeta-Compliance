@@ -387,11 +387,42 @@ version.
 | `VERIFICATION_TTL_HOURS` | 48 | Email verification link lifetime. |
 | `EMAIL_LINKS_IN_RESPONSE` | false | Development and test only; refused in staging and production. |
 | `PROVIDER_SECRET_KEY` | unset | 32 bytes, base64. Encrypts provider credentials (AES-256-GCM). Without it, credentials cannot be stored (503). Keep it in the secret manager, never in the web build. |
+| `MFA_SECRET_KEY` | unset (required in staging/production) | 32 bytes, base64, different from `PROVIDER_SECRET_KEY`. Encrypts TOTP secrets. Without it, platform staff cannot sign in (503 `mfa_not_configured`). |
+| `MFA_CHALLENGE_MINUTES` / `MFA_MAX_ATTEMPTS` / `MFA_RATE_LIMIT_PER_MINUTE` | 10 / 5 / 10 | Second-step window, wrong codes before the challenge ends, code checks per minute per address. |
+| `REAUTH_WINDOW_MINUTES` | 10 | Sensitive actions need a password-and-code confirmation this recent. |
+| `STAFF_SESSION_TTL_HOURS` / `STAFF_IDLE_MINUTES` | 8 / 60 | Staff session length ("remember me" does not apply) and idle timeout. |
 
-### First staff account
+### First staff account (owner bootstrap)
 
-Create the first Platform Super Administrator directly in the database (or
-with the seed in non-production environments); later staff accounts are
-created in Platform administration → Staff, which returns a one-time
-set-password link. Registration through the website can never create staff.
+There is no web endpoint that creates or recovers a Super Admin, and no
+default owner credentials. On the server, with the server's environment
+(including `MFA_SECRET_KEY`), run once:
+
+```bash
+npm run owner:bootstrap -- --email owner@example.com --first-name Ada --last-name Moyo --operator "Your name" --yes
+```
+
+It refuses if any super administrator already exists, records the step in
+the platform audit trail and the security trail (critical), and prints a
+one-time set-password link (24 hours) once. Hand it to the owner over a
+trusted channel. Setting the password confirms the email address; the first
+sign-in then forces authenticator enrolment and shows ten recovery codes once.
+
+Owner recovery (lost password or authenticator), also only from the server:
+
+```bash
+npm run owner:recover -- --email owner@example.com --reason "Lost authenticator phone" --operator "Your name" --yes
+```
+
+It removes the owner's factors and recovery codes, ends every session,
+disables the old password and prints a new one-time link. Other staff are
+recovered by a super administrator in the control centre (Security → Reset
+two-step), which also needs a reason and a fresh re-authentication.
+
+Later staff accounts are created in the control centre → Staff. Registration
+through the website can never create staff, and the database refuses staff
+accounts holding customer memberships (and the reverse). See
+`docs/UNIFIED-LOGIN.md` for the sign-in, MFA and elevation design, and
+`docs/WEBSITE-TRIAL.md` for the public website, self-service registration and
+the 14-day free trial.
 
