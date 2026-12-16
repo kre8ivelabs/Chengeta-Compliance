@@ -19,7 +19,18 @@ export default function HomePage() {
 
   return (
     <>
-      <section className="overflow-hidden bg-gradient-to-b from-brand-light/70 via-workspace to-white">
+      <section className="relative isolate overflow-hidden bg-white">
+        {/* Decorative fleet photo behind the hero; the overlays keep the copy readable on every width. */}
+        <img
+          src="/marketing/hero-fleet.jpg"
+          alt=""
+          aria-hidden
+          fetchPriority="high"
+          decoding="async"
+          className="absolute inset-0 -z-20 h-full w-full object-cover object-[center_70%]"
+        />
+        <div aria-hidden className="absolute inset-0 -z-10 bg-gradient-to-r from-white/95 via-white/80 to-white/40" />
+        <div aria-hidden className="absolute inset-x-0 bottom-0 -z-10 h-24 bg-gradient-to-b from-transparent to-white" />
         <div className="mx-auto grid max-w-6xl items-center gap-12 px-5 pb-16 pt-14 md:pt-20 lg:grid-cols-[1fr_1.1fr] lg:pb-24">
           <div>
             <p className="text-xs font-medium uppercase tracking-[0.16em] text-brand-secondary">{HERO.eyebrow}</p>
