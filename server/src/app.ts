@@ -99,7 +99,7 @@ export function createApp({ db, env, storage = localStorage(env.STORAGE_DIR), lo
   api.use(routePolicy(db));
   api.use(accessRoutes(db));
   api.use(roleRoutes(db));
-  api.use(fleetRoutes(db));
+  api.use(fleetRoutes(db, env));
   api.use(complianceRoutes(db));
   api.use(documentRoutes(db, env, storage));
   api.use(organisationRoutes(db));

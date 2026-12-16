@@ -4,6 +4,7 @@ import type { AuditEvent, ComplianceRecord, DocumentMeta, RecordCreateInput, Rec
 import { ApiError } from '@/services/api/errors';
 import { COMPLIANCE_CATEGORY_LABEL, OPERATIONAL_STATUS_LABEL } from '@/constants/labels';
 import { toIsoDate } from '@/utils/dates';
+import { changeCurrentDriver, endDriverAssignments } from './assignments.mock';
 import { mockDelay } from './delay';
 import {
   applyVerification,
@@ -71,10 +72,11 @@ export const mockVehicleService = {
     await mockDelay(null, 450);
     assertUniqueVehicle(orgId, input);
     const ds = getDataset(orgId);
-    const v = { ...input, id: newId('veh'), organisationId: orgId, createdAt: now(), updatedAt: now() };
+    const v = { ...input, driverId: null, id: newId('veh'), organisationId: orgId, createdAt: now(), updatedAt: now() };
     ds.vehicles.unshift(v);
     recordAudit(orgId, { entity: 'vehicle', entityId: v.id, vehicleId: v.id, driverId: null, action: 'created', summary: 'added a vehicle to the register:' });
-    if (v.driverId) recordAudit(orgId, { entity: 'vehicle', entityId: v.id, vehicleId: v.id, driverId: v.driverId, action: 'assigned', summary: 'assigned a driver to' });
+    // The driver is set through the assignment history, which keeps driverId in step.
+    if (input.driverId) changeCurrentDriver(orgId, v.id, input.driverId, 'Driver set when the vehicle was added.');
     return summariseVehicle(ds, v);
   },
   async update(orgId: string, id: string, input: VehicleInput) {
@@ -88,13 +90,10 @@ export const mockVehicleService = {
       .filter((k) => String(v[k] ?? '') !== String(input[k] ?? ''))
       .map((k) => ({ field: VEHICLE_FIELD_LABEL[k]!, from: String(v[k] ?? '—') || '—', to: String(input[k] ?? '—') || '—' }));
     const driverChanged = v.driverId !== input.driverId;
-    const previousDriver = v.driverId;
-    Object.assign(v, input, { updatedAt: now() });
+    const { driverId: nextDriver, ...rest } = input;
+    Object.assign(v, rest, { updatedAt: now() });
     if (changes.length) recordAudit(orgId, { entity: 'vehicle', entityId: id, vehicleId: id, driverId: null, action: 'updated', summary: 'updated the vehicle record for', changes });
-    if (driverChanged) {
-      if (previousDriver) recordAudit(orgId, { entity: 'vehicle', entityId: id, vehicleId: id, driverId: previousDriver, action: 'unassigned', summary: 'removed the driver assignment from' });
-      if (input.driverId) recordAudit(orgId, { entity: 'vehicle', entityId: id, vehicleId: id, driverId: input.driverId, action: 'assigned', summary: 'assigned a driver to' });
-    }
+    if (driverChanged) changeCurrentDriver(orgId, id, nextDriver ?? null, 'Driver changed on the vehicle record.');
     return summariseVehicle(ds, v);
   },
   async bulkUpdateStatus(orgId: string, ids: string[], status: OperationalStatus) {
@@ -199,8 +198,10 @@ export const mockDriverService = {
       throw new ApiError(409, { code: 'conflict', message: 'Some values are already in use.', details: { employeeNumber: ['This employee number is already in use.'] } });
     }
     const statusChanged = d.status !== input.status;
+    const leaving = input.status === 'inactive' && d.status !== 'inactive';
     Object.assign(d, input, { updatedAt: now() });
     recordAudit(orgId, { entity: 'driver', entityId: id, vehicleId: null, driverId: id, action: statusChanged ? 'status_changed' : 'updated', summary: 'updated the driver record for' });
+    if (leaving) endDriverAssignments(orgId, id, 'Driver marked inactive.');
     return summariseDriver(ds, d);
   },
   async assignVehicle(orgId: string, driverId: string, vehicleId: string) {
@@ -212,10 +213,8 @@ export const mockDriverService = {
     if (!v || !d) throw notFound('Vehicle or driver');
     if (v.type === 'Trailer') throw new ApiError(422, { code: 'invalid_assignment', message: 'Trailers are not assigned to drivers.' });
     if (v.driverId === driverId) return;
-    if (v.driverId) recordAudit(orgId, { entity: 'vehicle', entityId: v.id, vehicleId: v.id, driverId: v.driverId, action: 'unassigned', summary: 'removed the driver assignment from' });
-    v.driverId = driverId;
-    v.updatedAt = now();
-    recordAudit(orgId, { entity: 'vehicle', entityId: v.id, vehicleId: v.id, driverId, action: 'assigned', summary: 'assigned a driver to' });
+    // Ends the previous driver's period now and starts this one; history is kept.
+    changeCurrentDriver(orgId, v.id, driverId);
   },
   async unassignVehicle(orgId: string, vehicleId: string) {
     requirePermission('drivers.assign');
@@ -224,9 +223,7 @@ export const mockDriverService = {
     const v = ds.vehicles.find((x) => x.id === vehicleId);
     if (!v) throw notFound('Vehicle');
     if (!v.driverId) return;
-    recordAudit(orgId, { entity: 'vehicle', entityId: v.id, vehicleId: v.id, driverId: v.driverId, action: 'unassigned', summary: 'removed the driver assignment from' });
-    v.driverId = null;
-    v.updatedAt = now();
+    changeCurrentDriver(orgId, v.id, null);
   },
   async records(orgId: string, driverId: string) {
     const ds = getDataset(orgId);

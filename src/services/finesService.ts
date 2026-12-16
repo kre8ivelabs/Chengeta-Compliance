@@ -29,6 +29,16 @@ const http: FineService = {
   reviewReceipt: async (_o, id, decision, reason) => (await apiClient.post<ApiResponse<R<'reviewReceipt'>>>(`/fines/receipts/${enc(id)}/verification`, { decision, ...(reason ? { reason } : {}) })).data,
   openDispute: async (_o, id, reason, officialReference) => (await apiClient.post<ApiResponse<R<'openDispute'>>>(`/fines/notices/${enc(id)}/disputes`, { reason, ...(officialReference ? { officialReference } : {}) })).data,
   setDisputeStatus: async (_o, id, body) => (await apiClient.post<ApiResponse<R<'setDisputeStatus'>>>(`/fines/disputes/${enc(id)}/status`, body)).data,
+  startBulkPayment: async (_o, noticeIds, key) => (await apiClient.post<ApiResponse<R<'startBulkPayment'>>>('/fines/payments/bulk', { noticeIds }, { headers: { 'Idempotency-Key': key } })).data,
+  decideAttribution: async (_o, id, body) => (await apiClient.post<ApiResponse<R<'decideAttribution'>>>(`/fines/notices/${enc(id)}/attribution`, body)).data,
+  rematchAll: async () => (await apiClient.post<ApiResponse<R<'rematchAll'>>>('/fines/attribution/rematch', {})).data,
+  attributionRequests: async (_o, status) => (await apiClient.get<ApiResponse<R<'attributionRequests'>>>(`/fines/attribution-requests${status ? `?status=${enc(status)}` : ''}`)).data,
+  requestAttribution: async (_o, id, body) => (await apiClient.post<ApiResponse<R<'requestAttribution'>>>(`/fines/notices/${enc(id)}/attribution-requests`, body)).data,
+  decideAttributionRequest: async (_o, id, body) => (await apiClient.post<ApiResponse<R<'decideAttributionRequest'>>>(`/fines/attribution-requests/${enc(id)}/decision`, body)).data,
+  withdrawAttributionRequest: async (_o, id) => {
+    await apiClient.post(`/fines/attribution-requests/${enc(id)}/withdraw`, {});
+  },
+  driverFines: async (_o, id) => (await apiClient.get<ApiResponse<R<'driverFines'>>>(`/fines/drivers/${enc(id)}`)).data,
   payments: async () => (await apiClient.get<ApiResponse<R<'payments'>>>('/fines/payments')).data,
   // The export is recorded in the audit trail by the server, so it is fetched from there.
   exportCsv: async () => {

@@ -124,3 +124,33 @@ export interface SubjectEvaluation {
   counts: CategoryCount;
   items: RequirementView[];
 }
+
+/** One period in a vehicle's driver assignment history. */
+export interface VehicleAssignmentView {
+  id: string;
+  vehicleId: string;
+  vehicleLabel: string;
+  driverId: string;
+  driverName: string;
+  startsAt: string;
+  endsAt: string | null;
+  status: 'active' | 'ended' | 'void';
+  /** False for shared (pool) vehicles where drivers may overlap. */
+  exclusive: boolean;
+  /** inferred: carried over when history began; the start date is assumed. */
+  evidence: 'recorded' | 'inferred';
+  reason: string;
+  assignedBy: string;
+  endedBy: string | null;
+  endReason: string | null;
+  createdAt: string;
+  history: { at: string; actor: string; action: string; note?: string }[];
+}
+
+export interface AssignmentInput {
+  driverId: string;
+  startsAt: string;
+  endsAt?: string | null;
+  exclusive?: boolean;
+  reason: string;
+}

@@ -44,6 +44,11 @@ export function demoFineNotices(orgId: string, vehicles: Vehicle[], today: Date,
       driverId: null,
       driverName: null,
       driverVerifiedBy: null,
+      // Worked out from the demonstration assignment history when the store loads.
+      attributionStatus: 'unassigned',
+      attribution: { status: 'unassigned', method: 'none', confidence: 'none', reason: '', suggestedDriverId: null, suggestedDriverName: null, assignmentId: null, candidates: [], attributedAt: null, attributedBy: null },
+      // Most notices show the time; every fifth one has only the date.
+      offenceTime: i % 5 === 4 ? null : `${String(7 + (i % 10)).padStart(2, '0')}:${String((i * 13) % 60).padStart(2, '0')}`,
       offenceDescription: o.text,
       offenceCode: o.code,
       offenceDate: iso(offence),
@@ -68,6 +73,8 @@ export function demoFineNotices(orgId: string, vehicles: Vehicle[], today: Date,
       attempts: [],
       payments: [],
       disputes: [],
+      attributionEvents: [],
+      attributionRequests: [],
     };
     if (verified) n.history.push({ at, actor: DEMO, action: 'verified', note: 'Checked against the official portal.' });
     if (kind === 2) {

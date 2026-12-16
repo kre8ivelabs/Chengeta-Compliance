@@ -19,8 +19,10 @@ import { FormField } from '@/components/forms/FormField';
 import { Input } from '@/components/forms/Input';
 import { Textarea } from '@/components/forms/Textarea';
 import { useToast } from '@/components/feedback/ToastProvider';
-import { useCheckFineProvider, useFineNotices, useFinePayments, useFineProviders, useFineSummary, useImportFines, useUpdateFineConnection } from '@/hooks/useFineQueries';
-import { usePermission } from '@/hooks/usePermission';
+import { useAttributionRequests, useCheckFineProvider, useFineNotices, useFinePayments, useFineProviders, useFineSummary, useImportFines, useRematchAll, useStartBulkFinePayment, useUpdateFineConnection } from '@/hooks/useFineQueries';
+import { useDrivers, useVehicles } from '@/hooks/useFleetQueries';
+import { ATTRIBUTION_STATUS_LABEL, REPEAT_OFFENDER_MONTHS, REPEAT_OFFENDER_THRESHOLD, type AttributionStatus } from '@/domain/fineAttribution';
+import { useModuleEntitlement, usePermission } from '@/hooks/usePermission';
 import { useTabParam } from '@/hooks/useTabParam';
 import { isDemonstrationMode } from '@/config/env';
 import { ROUTES } from '@/constants/routes';
@@ -36,12 +38,12 @@ import { errorMessage } from '@/services/api/errors';
 import { formatDate, formatDateTime } from '@/utils/format';
 import { toIsoDate } from '@/utils/dates';
 import { RegulatoryNotice } from '@/features/operations/components/RegulatoryNotice';
-import { DisputeBadge, PaymentBadge, VERIFICATION_LABEL, VerificationBadge } from '../components/FineBadges';
+import { AttributionBadge, DisputeBadge, PaymentBadge, VERIFICATION_LABEL, VerificationBadge } from '../components/FineBadges';
 import { FineNoticePanel } from '../components/FineNoticePanel';
 import { NoticeFormModal } from '../components/NoticeFormModal';
 
-const TABS = ['overview', 'notices', 'payments', 'import', 'provider'] as const;
-const IMPORT_COLUMNS = ['notice_reference', 'registration', 'offence', 'offence_date', 'notice_date', 'offence_code', 'location', 'amount', 'currency'];
+const TABS = ['overview', 'notices', 'drivers', 'review', 'payments', 'import', 'provider'] as const;
+const IMPORT_COLUMNS = ['notice_reference', 'registration', 'offence', 'offence_date', 'offence_time', 'notice_date', 'offence_code', 'location', 'amount', 'currency'];
 const CONNECTION_LABEL: Record<string, string> = {
   not_connected: 'Not connected',
   under_review: 'Under review',
@@ -163,7 +165,7 @@ function GroupTable({ title, rows }: { title: string; rows: { key: string; notic
   );
 }
 
-function OverviewTab({ onFilter }: { onFilter: (f: Partial<Filters>) => void }) {
+function OverviewTab({ onFilter, onReview }: { onFilter: (f: Partial<Filters>) => void; onReview: () => void }) {
   const s = useFineSummary();
   if (s.error) return <ErrorState message={errorMessage(s.error)} onRetry={() => s.refetch()} />;
   const d = s.data;
@@ -175,6 +177,12 @@ function OverviewTab({ onFilter }: { onFilter: (f: Partial<Filters>) => void }) 
         <StatTile label="Unverified" value={d?.unverified ?? '—'} tone="warning" caption="Check on the official portal" onClick={() => onFilter({ verification: 'unverified' })} />
         <StatTile label="Disputed" value={d?.disputed ?? '—'} tone="neutral" caption="Payment blocked while open" onClick={() => onFilter({ disputeStatus: 'open' })} />
         <StatTile label="Paid" value={d?.paid ?? '—'} tone="success" caption="Against a verified official receipt" onClick={() => onFilter({ paymentStatus: 'paid' })} />
+      </div>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatTile label="Linked to a driver" value={d?.attribution.matched ?? '—'} tone="success" caption="Matched at the offence time or confirmed" onClick={() => onFilter({ attributionStatus: 'matched' })} />
+        <StatTile label="No driver assigned" value={d?.attribution.unassigned ?? '—'} tone="neutral" caption="No assignment at the offence time" onClick={() => onFilter({ attributionStatus: 'unassigned' })} />
+        <StatTile label="Awaiting driver review" value={d?.attribution.awaitingReview ?? '—'} tone="warning" caption="Several possible drivers or assumed dates" onClick={() => onReview()} />
+        <StatTile label="Driver needs verification" value={d?.attribution.needsVerification ?? '—'} tone="warning" caption="Suggested, linked once the notice is verified" onClick={() => onFilter({ attributionStatus: 'unverified' })} />
       </div>
       {d && <MonthlyNotices trend={d.trend} />}
       {d && (
@@ -210,11 +218,25 @@ interface Filters {
   disputeStatus: '' | FineDisputeStatus;
   /** "open" keeps only notices that are neither paid nor cancelled. */
   open: '' | 'open';
+  driverId: string;
+  vehicleId: string;
+  attributionStatus: '' | AttributionStatus;
+  from: string;
+  to: string;
 }
-const EMPTY: Filters = { q: '', paymentStatus: '', verification: '', disputeStatus: '', open: '' };
+const EMPTY: Filters = { q: '', paymentStatus: '', verification: '', disputeStatus: '', open: '', driverId: '', vehicleId: '', attributionStatus: '', from: '', to: '' };
 
 function NoticesTab({ filters, setFilters, onOpen }: { filters: Filters; setFilters: (f: Filters) => void; onOpen: (id: string) => void }) {
-  const list = useFineNotices({ verification: filters.verification || undefined, paymentStatus: filters.paymentStatus || undefined, disputeStatus: filters.disputeStatus || undefined });
+  const list = useFineNotices({ verification: filters.verification || undefined, paymentStatus: filters.paymentStatus || undefined, disputeStatus: filters.disputeStatus || undefined, driverId: filters.driverId || undefined, vehicleId: filters.vehicleId || undefined, attributionStatus: filters.attributionStatus || undefined, from: filters.from || undefined, to: filters.to || undefined });
+  const drivers = useDrivers();
+  const vehicles = useVehicles();
+  // Bulk processing is a Professional-plan feature; the API refuses it otherwise.
+  const bulkInPlan = useModuleEntitlement('traffic_fines').available;
+  const canPay = usePermission('fines.payment.initiate') && bulkInPlan;
+  const bulk = useStartBulkFinePayment();
+  const [selected, setSelected] = useState<string[]>([]);
+  const [bulkResult, setBulkResult] = useState<import('@/types/fines').BulkPaymentResult | null>(null);
+  const bulkKey = useRef(`bulk-${crypto.randomUUID()}`);
   const canWrite = usePermission('fines.create');
   const canExport = usePermission('fines.export');
   const org = useOrgId();
@@ -249,6 +271,17 @@ function NoticesTab({ filters, setFilters, onOpen }: { filters: Filters; setFilt
           </div>
         ),
       },
+      {
+        id: 'driver',
+        header: 'Driver',
+        accessorFn: (n) => n.driverName ?? '',
+        cell: ({ row }) => (
+          <div className="min-w-[8rem]">
+            {row.original.driverName ? <Link className="text-brand hover:underline" to={`${ROUTES.drivers}/${row.original.driverId}?tab=fines`} onClick={(e) => e.stopPropagation()}>{row.original.driverName}</Link> : <span className="text-ink-muted">{row.original.attribution.suggestedDriverName ? `Suggested: ${row.original.attribution.suggestedDriverName}` : '—'}</span>}
+            <span className="block"><AttributionBadge value={row.original.attributionStatus} /></span>
+          </div>
+        ),
+      },
       { accessorKey: 'offenceDescription', header: 'Offence', meta: { className: 'hidden lg:table-cell' }, cell: ({ row }) => <div className="min-w-[10rem]">{row.original.offenceDescription}<span className="block text-2xs text-ink-secondary">{row.original.location ?? ''}</span></div> },
       { id: 'amount', header: 'Amount', accessorFn: (n) => n.amount?.amount ?? -1, meta: { align: 'right' }, cell: ({ row }) => (row.original.amount ? <span className="whitespace-nowrap tabular-nums">{formatMoney(row.original.amount)}{!row.original.amountVerified && <span className="block text-2xs text-warning-text">Not verified</span>}</span> : <span className="text-ink-muted">—</span>) },
       { accessorKey: 'verification', header: 'Verification', cell: ({ row }) => <VerificationBadge value={row.original.verification} /> },
@@ -266,6 +299,11 @@ function NoticesTab({ filters, setFilters, onOpen }: { filters: Filters; setFilt
         <Select size="sm" aria-label="Filter by payment" value={filters.paymentStatus} onChange={(e) => setFilters({ ...filters, paymentStatus: e.target.value as Filters['paymentStatus'], open: '' })} placeholder="Any payment status" options={Object.entries(FINE_PAYMENT_LABEL).map(([value, label]) => ({ value, label }))} />
         <Select size="sm" aria-label="Filter by verification" value={filters.verification} onChange={(e) => setFilters({ ...filters, verification: e.target.value as Filters['verification'] })} placeholder="Any verification" options={Object.entries(VERIFICATION_LABEL).map(([value, label]) => ({ value, label }))} />
         <Select size="sm" aria-label="Filter by dispute" value={filters.disputeStatus} onChange={(e) => setFilters({ ...filters, disputeStatus: e.target.value as Filters['disputeStatus'] })} placeholder="Any dispute status" options={Object.entries(FINE_DISPUTE_LABEL).map(([value, label]) => ({ value, label }))} />
+        <Select size="sm" aria-label="Filter by driver" value={filters.driverId} onChange={(e) => setFilters({ ...filters, driverId: e.target.value })} placeholder="Any driver" options={(drivers.data ?? []).map((d) => ({ value: d.id, label: `${d.firstName} ${d.lastName}` }))} />
+        <Select size="sm" aria-label="Filter by vehicle" value={filters.vehicleId} onChange={(e) => setFilters({ ...filters, vehicleId: e.target.value })} placeholder="Any vehicle" options={(vehicles.data ?? []).map((v) => ({ value: v.id, label: `${v.fleetNumber} · ${v.registration}` }))} />
+        <Select size="sm" aria-label="Filter by driver attribution" value={filters.attributionStatus} onChange={(e) => setFilters({ ...filters, attributionStatus: e.target.value as Filters['attributionStatus'] })} placeholder="Any attribution" options={Object.entries(ATTRIBUTION_STATUS_LABEL).map(([value, label]) => ({ value, label }))} />
+        <Input type="date" aria-label="Offence from" className="h-8 w-36 text-xs" value={filters.from} onChange={(e) => setFilters({ ...filters, from: e.target.value })} />
+        <Input type="date" aria-label="Offence to" className="h-8 w-36 text-xs" value={filters.to} onChange={(e) => setFilters({ ...filters, to: e.target.value })} />
         {filters.open && <Badge tone="brand">Outstanding only</Badge>}
         {canExport && (
           <Button
@@ -293,9 +331,210 @@ function NoticesTab({ filters, setFilters, onOpen }: { filters: Filters; setFilt
           </Button>
         )}
       </FilterBar>
-      <DataTable data={rows} columns={columns} loading={list.isLoading} caption="Traffic notices" getRowId={(n) => n.id} onRowClick={(n) => onOpen(n.id)} rowLabel={(n) => `Open notice ${n.noticeReference}`} initialSorting={[{ id: 'noticeDate', desc: true }]} pageSize={15} emptyTitle="No notices match these filters" emptyDescription="Record a notice from the ZRP SMS or paper notice, or import a file." />
+      {canPay && selected.length > 0 && (
+        <BulkPayBar
+          notices={(list.data ?? []).filter((n) => selected.includes(n.id))}
+          pending={bulk.isPending}
+          onClear={() => setSelected([])}
+          onPay={async () => {
+            try {
+              const r = await bulk.mutateAsync({ noticeIds: selected, idempotencyKey: bulkKey.current });
+              bulkKey.current = `bulk-${crypto.randomUUID()}`;
+              setBulkResult(r);
+              setSelected([]);
+              if (r.started.length) window.open(r.officialUrl, '_blank', 'noopener,noreferrer');
+            } catch (e) {
+              notify({ tone: 'error', title: 'Could not start the payments', description: errorMessage(e) });
+            }
+          }}
+        />
+      )}
+      {bulkResult && <BulkResult result={bulkResult} onClose={() => setBulkResult(null)} onOpen={onOpen} />}
+      <DataTable data={rows} columns={columns} loading={list.isLoading} caption="Traffic notices" getRowId={(n) => n.id} selectedIds={canPay ? selected : undefined} onSelectedIdsChange={canPay ? setSelected : undefined} onRowClick={(n) => onOpen(n.id)} rowLabel={(n) => `Open notice ${n.noticeReference}`} initialSorting={[{ id: 'noticeDate', desc: true }]} pageSize={15} emptyTitle="No notices match these filters" emptyDescription="Record a notice from the ZRP SMS or paper notice, or import a file." />
       {creating && <NoticeFormModal onClose={() => setCreating(false)} />}
     </Card>
+  );
+}
+
+/** Bulk selection: totals per currency and what will happen. Every notice still needs its own verified receipt. */
+function BulkPayBar({ notices, pending, onPay, onClear }: { notices: FineNoticeView[]; pending: boolean; onPay: () => void; onClear: () => void }) {
+  const payable = notices.filter((n) => !n.paymentBlocker);
+  const totals = CURRENCIES.map((c) => ({ currency: c, amount: payable.reduce((t, n) => (n.amount?.currency === c && n.amountVerified ? Math.round((t + n.amount.amount) * 100) / 100 : t), 0) }));
+  const drivers = new Set(notices.map((n) => n.driverName ?? 'No driver'));
+  return (
+    <div className="flex flex-wrap items-center gap-3 border-y border-line bg-brand-soft/40 px-5 py-3 text-xs" role="region" aria-label="Selected notices">
+      <span className="font-medium text-ink">
+        {notices.length} selected · {drivers.size} driver{drivers.size === 1 ? '' : 's'}
+      </span>
+      <span className="text-ink-secondary">
+        {payable.length} payable · verified total <MoneyTotals items={totals} className="inline-flex" />
+      </span>
+      {payable.length < notices.length && <span className="text-warning-text">{notices.length - payable.length} cannot be paid yet (unverified, disputed or already in progress) and will be skipped.</span>}
+      <span className="ml-auto flex gap-2">
+        <Button size="sm" variant="ghost" onClick={onClear}>
+          Clear
+        </Button>
+        <Button size="sm" loading={pending} disabled={payable.length === 0} onClick={onPay}>
+          Pay selected on the official portal
+        </Button>
+      </span>
+      <p className="basis-full text-2xs text-ink-secondary">CHENGETA opens the official ZRP portal and records one payment attempt per notice. It does not take the money. Each notice stays Pending payment until its official receipt is recorded and verified by a second person.</p>
+    </div>
+  );
+}
+
+function BulkResult({ result, onClose, onOpen }: { result: import('@/types/fines').BulkPaymentResult; onClose: () => void; onOpen: (id: string) => void }) {
+  return (
+    <div className="space-y-2 border-b border-line px-5 py-3 text-xs" role="status">
+      <div className="flex items-center justify-between gap-2">
+        <p className="font-medium text-ink">
+          {result.started.length} payment attempt{result.started.length === 1 ? '' : 's'} opened · verified total <MoneyTotals items={CURRENCIES.map((c) => ({ amount: result.totals[c], currency: c }))} className="inline-flex" />
+        </p>
+        <Button size="sm" variant="ghost" onClick={onClose}>
+          Dismiss
+        </Button>
+      </div>
+      {result.blocked.length > 0 && (
+        <ul className="space-y-0.5 text-ink-secondary">
+          {result.blocked.map((b) => (
+            <li key={b.noticeId}>
+              <button type="button" className="font-mono text-brand hover:underline" onClick={() => onOpen(b.noticeId)}>
+                {b.noticeReference}
+              </button>{' '}
+              skipped: {b.reason}
+            </li>
+          ))}
+        </ul>
+      )}
+      <a href={result.officialUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-medium text-brand hover:underline">
+        Open the official portal again <ExternalLink className="h-3 w-3" />
+      </a>
+    </div>
+  );
+}
+
+// ---------------- By driver ----------------
+
+function DriversTab({ onDriver }: { onDriver: (driverId: string) => void }) {
+  const s = useFineSummary();
+  const [repeatOnly, setRepeatOnly] = useState(false);
+  if (s.error) return <ErrorState message={errorMessage(s.error)} onRetry={() => s.refetch()} />;
+  const rows = (s.data?.byDriver ?? []).filter((d) => !repeatOnly || d.repeatOffender);
+  return (
+    <Card>
+      <CardHeader
+        title="Fines by driver"
+        subtitle={`Only notices linked to a driver count. A driver with ${REPEAT_OFFENDER_THRESHOLD} or more notices in ${REPEAT_OFFENDER_MONTHS} months is flagged for attention; this is not a finding of fault.`}
+        actions={
+          <Button size="sm" variant={repeatOnly ? 'primary' : 'secondary'} onClick={() => setRepeatOnly((x) => !x)}>
+            {repeatOnly ? 'Show all drivers' : 'Repeat notices only'}
+          </Button>
+        }
+      />
+      <DataTable
+        data={rows}
+        loading={s.isLoading}
+        caption="Fines by driver"
+        getRowId={(r) => r.driverId}
+        pageSize={15}
+        onRowClick={(r) => onDriver(r.driverId)}
+        rowLabel={(r) => `Show notices for ${r.name}`}
+        emptyTitle="No notices are linked to drivers yet"
+        emptyDescription="Notices are linked once they are verified and the assignment history shows one driver at the offence time."
+        columns={[
+          { accessorKey: 'name', header: 'Driver', cell: ({ row }) => <span className="inline-flex flex-wrap items-center gap-1.5"><Link className="text-brand hover:underline" to={`${ROUTES.drivers}/${row.original.driverId}?tab=fines`} onClick={(e) => e.stopPropagation()}>{row.original.name}</Link>{row.original.repeatOffender && <Badge tone="warning">Repeat notices</Badge>}</span> },
+          { accessorKey: 'notices', header: 'Notices', meta: { align: 'right' } },
+          { accessorKey: 'recent', header: `Last ${REPEAT_OFFENDER_MONTHS} months`, meta: { align: 'right' } },
+          { accessorKey: 'outstanding', header: 'Outstanding', meta: { align: 'right' } },
+          { id: 'amount', header: 'Verified outstanding', meta: { align: 'right' }, accessorFn: (r) => r.verifiedOutstanding.USD, cell: ({ row }) => <MoneyTotals items={CURRENCIES.map((c) => ({ amount: row.original.verifiedOutstanding[c], currency: c }))} /> },
+          { accessorKey: 'paid', header: 'Paid', meta: { align: 'right' } },
+          { accessorKey: 'disputed', header: 'Disputed', meta: { align: 'right' } },
+        ]}
+      />
+    </Card>
+  );
+}
+
+// ---------------- Driver review ----------------
+
+function ReviewTab({ onOpen }: { onOpen: (id: string) => void }) {
+  const ambiguous = useFineNotices({ attributionStatus: 'ambiguous' });
+  const review = useFineNotices({ attributionStatus: 'manual_review' });
+  const unassigned = useFineNotices({ attributionStatus: 'unassigned' });
+  const requests = useAttributionRequests('open');
+  const rematch = useRematchAll();
+  const canManage = usePermission('fines.attribution.manage');
+  const { notify } = useToast();
+  const queue = [...(ambiguous.data ?? []), ...(review.data ?? []), ...(unassigned.data ?? [])].filter((n) => !['paid', 'cancelled'].includes(n.paymentStatus));
+  const error = ambiguous.error ?? review.error ?? unassigned.error;
+  if (error) return <ErrorState message={errorMessage(error)} onRetry={() => { void ambiguous.refetch(); void review.refetch(); void unassigned.refetch(); }} />;
+  return (
+    <div className="space-y-4">
+      <Card>
+        <CardHeader
+          title="Notices waiting for a driver"
+          subtitle="Several possible drivers, assumed assignment dates, or no assignment at the offence time. Open a notice to confirm, correct or assign the driver with a reason."
+          actions={
+            canManage ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                loading={rematch.isPending}
+                onClick={async () => {
+                  try {
+                    const r = await rematch.mutateAsync();
+                    notify({ tone: 'success', title: 'Matching re-run', description: `${r.checked} notices checked; ${r.changed} changed. Reviewer decisions were kept.` });
+                  } catch (e) {
+                    notify({ tone: 'error', title: 'Could not re-run matching', description: errorMessage(e) });
+                  }
+                }}
+              >
+                Re-run matching
+              </Button>
+            ) : undefined
+          }
+        />
+        <DataTable
+          data={queue}
+          loading={ambiguous.isLoading || review.isLoading || unassigned.isLoading}
+          caption="Notices waiting for a driver"
+          getRowId={(n) => n.id}
+          pageSize={12}
+          onRowClick={(n) => onOpen(n.id)}
+          rowLabel={(n) => `Open notice ${n.noticeReference}`}
+          emptyTitle="Nothing waiting"
+          emptyDescription="Every outstanding notice is linked to a driver or waiting for verification."
+          columns={[
+            { accessorKey: 'offenceDate', header: 'Offence', cell: ({ row }) => <span className="whitespace-nowrap">{formatDate(row.original.offenceDate)}{row.original.offenceTime ? ` ${row.original.offenceTime}` : ''}</span> },
+            { accessorKey: 'noticeReference', header: 'Notice', cell: ({ getValue }) => <span className="font-mono text-xs text-brand">{getValue<string>()}</span> },
+            { id: 'vehicle', header: 'Vehicle', accessorFn: (n) => n.vehicleLabel ?? n.registration },
+            { accessorKey: 'attributionStatus', header: 'Attribution', cell: ({ row }) => <AttributionBadge value={row.original.attributionStatus} /> },
+            { id: 'reason', header: 'Why', accessorFn: (n) => n.attribution.reason, cell: ({ getValue }) => <span className="block max-w-md text-ink-secondary">{getValue<string>()}</span> },
+          ]}
+        />
+      </Card>
+      <Card>
+        <CardHeader title="Open requests" subtitle="Driver identification and correction requests from staff. Someone other than the requester decides." />
+        <DataTable
+          data={requests.data ?? []}
+          loading={requests.isLoading}
+          caption="Open attribution requests"
+          getRowId={(r) => r.id}
+          pageSize={10}
+          onRowClick={(r) => onOpen(r.noticeId)}
+          rowLabel={(r) => `Open notice ${r.noticeReference}`}
+          emptyTitle="No open requests"
+          columns={[
+            { accessorKey: 'createdAt', header: 'Requested', cell: ({ getValue }) => <span className="whitespace-nowrap">{formatDateTime(getValue<string>())}</span> },
+            { accessorKey: 'noticeReference', header: 'Notice', cell: ({ getValue }) => <span className="font-mono text-xs text-brand">{getValue<string>()}</span> },
+            { accessorKey: 'kind', header: 'Request', cell: ({ getValue }) => (getValue<string>() === 'correction' ? 'Correction' : 'Identification') },
+            { accessorKey: 'requestedBy', header: 'By' },
+            { accessorKey: 'proposedDriverName', header: 'Proposed driver', cell: ({ getValue }) => getValue<string | null>() ?? '—' },
+            { accessorKey: 'reason', header: 'Reason', cell: ({ getValue }) => <span className="block max-w-md text-ink-secondary">{getValue<string>()}</span> },
+          ]}
+        />
+      </Card>
+    </div>
   );
 }
 
@@ -389,13 +628,13 @@ function ImportTab() {
               <Button size="sm" variant="secondary" leadingIcon={<FileUp className="h-3.5 w-3.5" />} onClick={() => fileRef.current?.click()}>
                 Choose CSV file
               </Button>
-              <Button size="sm" variant="ghost" leadingIcon={<Download className="h-3.5 w-3.5" />} onClick={() => download('traffic-notices-template.csv', toCsv(IMPORT_COLUMNS, [['ZRP-0001', 'AAB 1234', 'Exceeding the speed limit', toIsoDate(new Date()), toIsoDate(new Date()), '', 'Harare CBD', '20.00', 'USD']]))}>
+              <Button size="sm" variant="ghost" leadingIcon={<Download className="h-3.5 w-3.5" />} onClick={() => download('traffic-notices-template.csv', toCsv(IMPORT_COLUMNS, [['ZRP-0001', 'AAB 1234', 'Exceeding the speed limit', toIsoDate(new Date()), '08:45', toIsoDate(new Date()), '', 'Harare CBD', '20.00', 'USD']]))}>
                 Download template
               </Button>
             </div>
             {fileName && <p className="mt-1.5 text-2xs text-ink-secondary">{fileName}</p>}
           </div>
-          <FormField label="Or paste CSV" hint={`Columns: ${IMPORT_COLUMNS.join(', ')}. Dates as YYYY-MM-DD; currency USD or ZWG.`}>
+          <FormField label="Or paste CSV" hint={`Columns: ${IMPORT_COLUMNS.join(', ')}. Dates as YYYY-MM-DD; offence_time as HH:MM (optional, Central Africa Time); currency USD or ZWG.`}>
             {(ids) => <Textarea id={ids.id} value={csv} onChange={(e) => { setCsv(e.target.value); setResult(null); }} className="min-h-[120px] font-mono text-2xs" />}
           </FormField>
           {error && (
@@ -540,7 +779,9 @@ function ProviderTab() {
 // ---------------- Page ----------------
 
 export default function TrafficFinesPage() {
-  const [tab, setTab] = useTabParam(TABS, 'overview');
+  const attribution = useModuleEntitlement('traffic_fines').available;
+  const tabs = TABS.filter((t) => attribution || (t !== 'drivers' && t !== 'review'));
+  const [tab, setTab] = useTabParam(tabs, 'overview');
   const [params, setParams] = useSearchParams();
   const [filters, setFilters] = useState<Filters>(EMPTY);
   const openId = params.get('notice');
@@ -567,6 +808,12 @@ export default function TrafficFinesPage() {
         items={[
           { value: 'overview', label: 'Overview' },
           { value: 'notices', label: 'Notices' },
+          ...(attribution
+            ? ([
+                { value: 'drivers', label: 'By driver' },
+                { value: 'review', label: 'Driver review' },
+              ] as const)
+            : []),
           { value: 'payments', label: 'Payment history' },
           { value: 'import', label: 'Import' },
           { value: 'provider', label: 'Provider connection' },
@@ -579,8 +826,18 @@ export default function TrafficFinesPage() {
               setFilters({ ...EMPTY, ...f });
               setTab('notices');
             }}
+            onReview={() => setTab('review')}
           />
         )}
+        {tab === 'drivers' && (
+          <DriversTab
+            onDriver={(driverId) => {
+              setFilters({ ...EMPTY, driverId });
+              setTab('notices');
+            }}
+          />
+        )}
+        {tab === 'review' && <ReviewTab onOpen={open} />}
         {tab === 'notices' && <NoticesTab filters={filters} setFilters={setFilters} onOpen={open} />}
         {tab === 'payments' && <PaymentsTab onOpen={open} />}
         {tab === 'import' && <ImportTab />}

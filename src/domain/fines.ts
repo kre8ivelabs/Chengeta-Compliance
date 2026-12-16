@@ -10,6 +10,7 @@
  */
 import type { Currency } from '../types/compliance';
 import { toCsv } from './csv';
+import { ATTRIBUTION_STATUS_LABEL, REPEAT_OFFENDER_MONTHS, REPEAT_OFFENDER_THRESHOLD, type AttributionStatus } from './fineAttribution';
 
 export type FinePaymentStatus = 'outstanding' | 'pending_payment' | 'payment_processing' | 'paid' | 'failed' | 'cancelled';
 export type FineVerification = 'unverified' | 'verified';
@@ -75,6 +76,10 @@ export interface FineNoticeLike {
   verification: FineVerification;
   paymentStatus: FinePaymentStatus;
   disputeStatus: FineDisputeStatus;
+  /** Attributed driver (set only when the attribution is matched). */
+  driverId?: string | null;
+  driverName?: string | null;
+  attributionStatus?: AttributionStatus;
 }
 
 /** Why a payment cannot be started, or null when it can. */
@@ -104,6 +109,9 @@ export interface FineSummary {
   byVehicle: { vehicleId: string | null; label: string; notices: number; outstanding: number; verifiedOutstanding: Record<Currency, number> }[];
   byDepartment: { key: string; notices: number; outstanding: number }[];
   byBranch: { key: string; notices: number; outstanding: number }[];
+  /** Notices per attributed driver. Only matched attributions count; suggestions do not. */
+  byDriver: { driverId: string; name: string; notices: number; outstanding: number; paid: number; disputed: number; recent: number; repeatOffender: boolean; verifiedOutstanding: Record<Currency, number> }[];
+  attribution: { matched: number; unassigned: number; awaitingReview: number; needsVerification: number };
 }
 
 const zeroMoney = (): Record<Currency, number> => ({ USD: 0, ZWG: 0 });
@@ -128,6 +136,9 @@ export function summariseFines(notices: FineNoticeLike[], today: Date, months = 
   };
   const byDept = new Map<string, { key: string; notices: number; outstanding: number }>();
   const byBranch = new Map<string, { key: string; notices: number; outstanding: number }>();
+  const byDriver = new Map<string, FineSummary['byDriver'][number]>();
+  const attribution = { matched: 0, unassigned: 0, awaitingReview: 0, needsVerification: 0 };
+  const since = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - REPEAT_OFFENDER_MONTHS, today.getUTCDate())).toISOString().slice(0, 10);
   for (const n of notices) {
     const out = isOutstanding(n);
     const verifiedAmount = n.amount && n.amountVerified && n.verification === 'verified' ? n.amount : null;
@@ -149,7 +160,22 @@ export function summariseFines(notices: FineNoticeLike[], today: Date, months = 
     }
     group(byDept, n.department || 'No department', out);
     group(byBranch, n.branch || 'No branch', out);
+    const a = n.attributionStatus;
+    if (a === 'matched') attribution.matched++;
+    else if (a === 'unassigned') attribution.unassigned++;
+    else if (a === 'ambiguous' || a === 'manual_review') attribution.awaitingReview++;
+    else if (a === 'unverified') attribution.needsVerification++;
+    if (n.driverId && (a === undefined || a === 'matched') && n.paymentStatus !== 'cancelled') {
+      const d = byDriver.get(n.driverId) ?? byDriver.set(n.driverId, { driverId: n.driverId, name: n.driverName ?? 'Driver', notices: 0, outstanding: 0, paid: 0, disputed: 0, recent: 0, repeatOffender: false, verifiedOutstanding: zeroMoney() }).get(n.driverId)!;
+      d.notices++;
+      if (out) d.outstanding++;
+      if (n.paymentStatus === 'paid') d.paid++;
+      if (OPEN_DISPUTE.includes(n.disputeStatus)) d.disputed++;
+      if (n.offenceDate >= since) d.recent++;
+      if (out && verifiedAmount) add(d.verifiedOutstanding, verifiedAmount);
+    }
   }
+  for (const d of byDriver.values()) d.repeatOffender = d.recent >= REPEAT_OFFENDER_THRESHOLD;
   const sortGroups = (m: Map<string, { key: string; notices: number; outstanding: number }>) => [...m.values()].sort((a, b) => b.notices - a.notices);
   return {
     total: notices.length,
@@ -164,19 +190,21 @@ export function summariseFines(notices: FineNoticeLike[], today: Date, months = 
     byVehicle: [...byVehicle.values()].sort((a, b) => b.notices - a.notices).slice(0, 50),
     byDepartment: sortGroups(byDept),
     byBranch: sortGroups(byBranch),
+    byDriver: [...byDriver.values()].sort((a, b) => b.outstanding - a.outstanding || b.notices - a.notices || a.name.localeCompare(b.name)),
+    attribution,
   };
 }
 
 export const normaliseNoticeReference = (s: string) => s.replace(/[\s-]+/g, '').toUpperCase();
 
-export const FINE_CSV_HEADERS = ['notice_reference', 'registration', 'vehicle', 'department', 'offence', 'offence_date', 'notice_date', 'location', 'amount', 'currency', 'amount_verified', 'verification', 'payment_status', 'dispute_status', 'source', 'last_verified_at', 'official_receipt'];
+export const FINE_CSV_HEADERS = ['notice_reference', 'registration', 'vehicle', 'department', 'offence', 'offence_date', 'notice_date', 'location', 'amount', 'currency', 'amount_verified', 'verification', 'payment_status', 'dispute_status', 'source', 'last_verified_at', 'official_receipt', 'offence_time', 'driver', 'driver_attribution'];
 
 /** Formula-safe CSV of notices. Amounts keep their own currency column. */
 export function fineNoticesCsv(
-  notices: (FineNoticeLike & { noticeReference: string; registration: string; offenceDescription: string; location: string | null; source: FineSource; lastVerifiedAt: string | null; officialReceiptRef: string | null })[],
+  notices: (FineNoticeLike & { noticeReference: string; registration: string; offenceDescription: string; location: string | null; source: FineSource; lastVerifiedAt: string | null; officialReceiptRef: string | null; offenceTime?: string | null })[],
 ): string {
   return toCsv(
     FINE_CSV_HEADERS,
-    notices.map((n) => [n.noticeReference, n.registration, n.vehicleLabel, n.department, n.offenceDescription, n.offenceDate, n.noticeDate, n.location, n.amount?.amount, n.amount?.currency, n.amountVerified ? 'yes' : 'no', n.verification, FINE_PAYMENT_LABEL[n.paymentStatus], FINE_DISPUTE_LABEL[n.disputeStatus], n.source, n.lastVerifiedAt, n.officialReceiptRef]),
+    notices.map((n) => [n.noticeReference, n.registration, n.vehicleLabel, n.department, n.offenceDescription, n.offenceDate, n.noticeDate, n.location, n.amount?.amount, n.amount?.currency, n.amountVerified ? 'yes' : 'no', n.verification, FINE_PAYMENT_LABEL[n.paymentStatus], FINE_DISPUTE_LABEL[n.disputeStatus], n.source, n.lastVerifiedAt, n.officialReceiptRef, n.offenceTime ?? '', n.driverName ?? '', n.attributionStatus ? ATTRIBUTION_STATUS_LABEL[n.attributionStatus] : '']),
   );
 }

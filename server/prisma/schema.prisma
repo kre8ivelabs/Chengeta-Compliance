@@ -26,62 +26,65 @@ enum VerificationStatus {
 }
 
 model Organisation {
-  id                 String   @id @default(uuid())
-  name               String
-  shortName          String
-  industry           String   @default("")
-  city               String   @default("")
-  country            String   @default("Zimbabwe")
-  fleetSize          String   @default("1-25")
+  id                      String    @id @default(uuid())
+  name                    String
+  shortName               String
+  industry                String    @default("")
+  city                    String    @default("")
+  country                 String    @default("Zimbabwe")
+  fleetSize               String    @default("1-25")
   /// Lower-cased, whitespace-collapsed legal name. Prevents duplicate registrations.
-  normalisedName     String?  @unique
+  normalisedName          String?   @unique
   /// Company registration number, when given. Unique so a retry cannot register twice.
-  registrationNumber String?  @unique
+  registrationNumber      String?   @unique
   /// pending_activation | pending_review | active | suspended. A self-registered organisation is
   /// pending_activation until its first administrator confirms their email address; pending_review
   /// while CHENGETA reviews trial-abuse signals. Suspension (by CHENGETA, with a reason) makes the
   /// account read-only.
-  accountStatus      String   @default("active")
-  suspendedReason    String?
-  createdAt          DateTime @default(now())
+  accountStatus           String    @default("active")
+  suspendedReason         String?
+  createdAt               DateTime  @default(now())
   /// When the organisation was activated (email confirmed, trial started).
-  activatedAt        DateTime?
+  activatedAt             DateTime?
   /// Plan chosen at registration for the free trial; the subscription is created at activation.
-  requestedPlanCode  String?
+  requestedPlanCode       String?
   /// Lower-cased domain of the first administrator's email, for trial-abuse checks.
   registrationEmailDomain String?
   /// Network address of the registration request, kept as one signal among others.
-  registrationIp     String?
+  registrationIp          String?
   /// Trial-abuse signals found at registration (src/domain/trial.ts TrialRiskFlag).
-  trialRiskFlags     String[] @default([])
+  trialRiskFlags          String[]  @default([])
   /// none | pending | approved | declined. Staff review of a flagged registration.
-  trialReview        String   @default("none")
-  trialReviewNote    String?
-  trialReviewedBy    String?
-  trialReviewedAt    DateTime?
+  trialReview             String    @default("none")
+  trialReviewNote         String?
+  trialReviewedBy         String?
+  trialReviewedAt         DateTime?
 
-  memberships          Membership[]
-  vehicles             Vehicle[]
-  drivers              Driver[]
-  records              ComplianceRecord[]
-  documents            Document[]
-  audit                AuditEvent[]
-  settings             OrganisationSettings?
-  subscription         Subscription?
-  supportGrants        SupportAccessGrant[]
-  insurers             Insurer[]
-  brokers              Broker[]
-  claims               InsuranceClaim[]
-  tollAccounts         TollAccount[]
-  tollTransactions     TollTransaction[]
-  inspections          Inspection[]
-  alerts               Alert[]
-  notificationAttempts NotificationAttempt[]
-  complianceChecks     ComplianceCheck[]
-  fineNotices          FineNotice[]
-  fineConnections      FineProviderConnection[]
-  customRoles          CustomRole[]
-  moduleEntitlements   OrganisationModuleEntitlement[]
+  memberships             Membership[]
+  vehicles                Vehicle[]
+  drivers                 Driver[]
+  records                 ComplianceRecord[]
+  documents               Document[]
+  audit                   AuditEvent[]
+  settings                OrganisationSettings?
+  subscription            Subscription?
+  supportGrants           SupportAccessGrant[]
+  insurers                Insurer[]
+  brokers                 Broker[]
+  claims                  InsuranceClaim[]
+  tollAccounts            TollAccount[]
+  tollTransactions        TollTransaction[]
+  inspections             Inspection[]
+  alerts                  Alert[]
+  notificationAttempts    NotificationAttempt[]
+  complianceChecks        ComplianceCheck[]
+  fineNotices             FineNotice[]
+  vehicleAssignments      VehicleAssignment[]
+  fineAttributionEvents   FineAttributionEvent[]
+  fineAttributionRequests FineAttributionRequest[]
+  fineConnections         FineProviderConnection[]
+  customRoles             CustomRole[]
+  moduleEntitlements      OrganisationModuleEntitlement[]
 }
 
 model User {
@@ -1286,44 +1289,151 @@ model FineProviderConnection {
 }
 
 model FineNotice {
-  id                 String               @id @default(uuid())
-  organisationId     String
-  noticeReference    String
-  referenceKey       String
-  vehicleId          String?
-  registration       String
-  /// Set only when the driver at the time was confirmed from verified information.
-  driverId           String?
-  driverVerifiedBy   String?
-  offenceDescription String
-  offenceCode        String?
-  offenceDate        String
-  noticeDate         String
-  location           String?
-  amountMinor        Int?
-  currency           String?
-  amountVerified     Boolean              @default(false)
-  verification       String               @default("unverified")
-  paymentStatus      String               @default("outstanding")
-  disputeStatus      String               @default("none")
-  source             String               @default("manual")
-  providerCode       String               @default("paymyfines")
-  officialReceiptRef String?
-  lastVerifiedAt     DateTime?
-  lastVerifiedBy     String?
-  notes              String               @default("")
-  history            Json                 @default("[]")
-  recordedBy         String
-  createdAt          DateTime             @default(now())
-  updatedAt          DateTime             @updatedAt
-  organisation       Organisation         @relation(fields: [organisationId], references: [id], onDelete: Cascade)
-  attempts           FinePaymentAttempt[]
-  payments           FinePaymentRecord[]
-  disputes           FineDispute[]
+  id                      String                   @id @default(uuid())
+  organisationId          String
+  noticeReference         String
+  referenceKey            String
+  vehicleId               String?
+  registration            String
+  /// The attributed driver: set only when the attribution is matched (from the
+  /// assignment history at the offence time, or by a reviewer).
+  driverId                String?
+  driverVerifiedBy        String?
+  offenceDescription      String
+  offenceCode             String?
+  offenceDate             String
+  /// Local time (HH:MM, Central Africa Time) from the notice, when shown.
+  offenceTime             String?
+  offenceAt               DateTime?
+  /// matched | unassigned | ambiguous | unverified | manual_review
+  attributionStatus       String                   @default("unassigned")
+  attributionMethod       String                   @default("none")
+  attributionConfidence   String                   @default("none")
+  attributionReason       String                   @default("")
+  attributionAssignmentId String?
+  /// The single driver the history points to, even when not yet linked.
+  suggestedDriverId       String?
+  attributionCandidates   Json                     @default("[]")
+  attributedAt            DateTime?
+  attributedBy            String?
+  noticeDate              String
+  location                String?
+  amountMinor             Int?
+  currency                String?
+  amountVerified          Boolean                  @default(false)
+  verification            String                   @default("unverified")
+  paymentStatus           String                   @default("outstanding")
+  disputeStatus           String                   @default("none")
+  source                  String                   @default("manual")
+  providerCode            String                   @default("paymyfines")
+  officialReceiptRef      String?
+  lastVerifiedAt          DateTime?
+  lastVerifiedBy          String?
+  notes                   String                   @default("")
+  history                 Json                     @default("[]")
+  recordedBy              String
+  createdAt               DateTime                 @default(now())
+  updatedAt               DateTime                 @updatedAt
+  organisation            Organisation             @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  attempts                FinePaymentAttempt[]
+  payments                FinePaymentRecord[]
+  disputes                FineDispute[]
+  attributionEvents       FineAttributionEvent[]
+  attributionRequests     FineAttributionRequest[]
 
   @@unique([organisationId, referenceKey])
   @@index([organisationId, paymentStatus])
   @@index([organisationId, vehicleId])
+  @@index([organisationId, driverId])
+  @@index([organisationId, attributionStatus])
+}
+
+/// Who was assigned to which vehicle, and when. Rows are never deleted: a
+/// change of driver ends one assignment and starts another, and a mistaken
+/// entry is voided with a reason. Exclusive assignments on one vehicle cannot
+/// overlap (enforced by a database exclusion constraint as well as the API).
+model VehicleAssignment {
+  id             String       @id @default(uuid())
+  organisationId String
+  vehicleId      String
+  driverId       String
+  startsAt       DateTime
+  /// Exclusive end. Null while the assignment is open.
+  endsAt         DateTime?
+  /// active | ended | void
+  status         String       @default("active")
+  /// False for shared (pool) vehicles, where drivers may overlap.
+  exclusive      Boolean      @default(true)
+  /// recorded: dates entered by a person. inferred: carried over when history began.
+  evidence       String       @default("recorded")
+  /// Labels kept so the history still reads correctly if a record is later removed.
+  vehicleLabel   String
+  driverName     String
+  reason         String       @default("")
+  assignedBy     String
+  assignedById   String?
+  endedBy        String?
+  endedById      String?
+  endReason      String?
+  history        Json         @default("[]")
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@index([organisationId, vehicleId, startsAt])
+  @@index([organisationId, driverId, startsAt])
+}
+
+/// Append-only record of every change to a notice's driver attribution.
+model FineAttributionEvent {
+  id             String       @id @default(uuid())
+  organisationId String
+  noticeId       String
+  /// automatic | confirmed | corrected | assigned | unassigned | reset | request_submitted | request_accepted | request_rejected | request_withdrawn
+  kind           String
+  fromStatus     String?
+  toStatus       String
+  fromDriverId   String?
+  fromDriverName String?
+  toDriverId     String?
+  toDriverName   String?
+  method         String
+  assignmentId   String?
+  reason         String
+  evidence       Json         @default("{}")
+  actor          String
+  actorId        String?
+  at             DateTime     @default(now())
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  notice         FineNotice   @relation(fields: [noticeId], references: [id], onDelete: Cascade)
+
+  @@index([organisationId, noticeId, at])
+}
+
+/// A request to identify or correct the driver of a notice, for a reviewer to decide.
+model FineAttributionRequest {
+  id               String       @id @default(uuid())
+  organisationId   String
+  noticeId         String
+  /// correction | identification
+  kind             String
+  proposedDriverId String?
+  reason           String
+  /// open | accepted | rejected | withdrawn
+  status           String       @default("open")
+  requestedBy      String
+  requestedById    String?
+  resolvedBy       String?
+  resolvedById     String?
+  resolution       String?
+  resolvedAt       DateTime?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+  organisation     Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  notice           FineNotice   @relation(fields: [noticeId], references: [id], onDelete: Cascade)
+
+  @@index([organisationId, status])
+  @@index([organisationId, noticeId])
 }
 
 /// One official-portal handoff. Idempotent per organisation and key.

@@ -149,6 +149,8 @@ Organisation Administrators hold every organisation permission and no platform p
 | `fines.payment.initiate` Start official-portal payment and upload receipts | ✓ |  |  |  | ✓ |  |
 | `fines.payment.verify` Verify fine payment receipts | ✓ | ✓ |  |  | ✓ |  |
 | `fines.export` Export traffic fines | ✓ | ✓ | ✓ |  | ✓ | ✓ |
+| `fines.attribution.manage` Confirm and correct the driver of traffic notices | ✓ | ✓ | ✓ |  |  |  |
+| `fines.attribution.request` Request a driver identification or correction | ✓ | ✓ | ✓ | ✓ |  |  |
 | **Payments Centre** | | | | | | |
 | `payments.read` View payments, receipts and ledgers | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `payments.initiate` Record obligations and raise payment requests | ✓ | ✓ |  |  | ✓ |  |

@@ -2,7 +2,9 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { fineService } from '@/services/finesService';
 import type { FineFilters } from '@/services/mock/fines.mock';
 import type { Currency } from '@/types/compliance';
-import type { FineNoticeInput } from '@/types/fines';
+import type { FineAttributionAction, FineNoticeInput } from '@/types/fines';
+import type { AssignmentInput } from '@/types/fleet';
+import { assignmentService } from '@/services/assignmentService';
 import { useInvalidateFleet, useOrgId } from './useFleetQueries';
 
 function useOrgMutation<A, R>(fn: (org: string, args: A) => Promise<R>) {
@@ -49,3 +51,33 @@ export const useOpenFineDispute = () => useOrgMutation((org, a: { id: string; re
 export const useSetFineDispute = () => useOrgMutation((org, a: { disputeId: string; status: 'under_review' | 'upheld' | 'rejected' | 'withdrawn'; note: string; officialReference?: string }) => fineService.setDisputeStatus(org, a.disputeId, { status: a.status, note: a.note, officialReference: a.officialReference }));
 export const useUpdateFineConnection = () => useOrgMutation((org, a: { code: string; requestReview?: boolean; evidence?: string; credential?: string }) => fineService.updateConnection(org, a.code, { requestReview: a.requestReview, evidence: a.evidence, credential: a.credential }));
 export const useCheckFineProvider = () => useOrgMutation((org, code: string) => fineService.checkHealth(org, code));
+
+// ---------------- Driver attribution ----------------
+export function useDriverFines(driverId: string | undefined, enabled = true) {
+  const org = useOrgId();
+  return useQuery({ queryKey: ['fines', org, 'driver', driverId], queryFn: () => fineService.driverFines(org, driverId!), enabled: !!org && !!driverId && enabled });
+}
+export function useAttributionRequests(status?: string) {
+  const org = useOrgId();
+  return useQuery({ queryKey: ['fines', org, 'attribution-requests', status ?? 'all'], queryFn: () => fineService.attributionRequests(org, status), enabled: !!org });
+}
+export const useDecideAttribution = () => useOrgMutation((org, a: { id: string; body: FineAttributionAction }) => fineService.decideAttribution(org, a.id, a.body));
+export const useRematchAll = () => useOrgMutation((org, _a: void) => fineService.rematchAll(org));
+export const useRequestAttribution = () => useOrgMutation((org, a: { id: string; kind: 'correction' | 'identification'; proposedDriverId?: string | null; reason: string }) => fineService.requestAttribution(org, a.id, { kind: a.kind, proposedDriverId: a.proposedDriverId, reason: a.reason }));
+export const useDecideAttributionRequest = () => useOrgMutation((org, a: { requestId: string; decision: 'accepted' | 'rejected'; driverId?: string | null; reason: string }) => fineService.decideAttributionRequest(org, a.requestId, { decision: a.decision, driverId: a.driverId, reason: a.reason }));
+export const useWithdrawAttributionRequest = () => useOrgMutation((org, requestId: string) => fineService.withdrawAttributionRequest(org, requestId));
+export const useStartBulkFinePayment = () => useOrgMutation((org, a: { noticeIds: string[]; idempotencyKey: string }) => fineService.startBulkPayment(org, a.noticeIds, a.idempotencyKey));
+
+// ---------------- Assignment history ----------------
+export function useVehicleAssignments(vehicleId: string | undefined) {
+  const org = useOrgId();
+  return useQuery({ queryKey: ['assignments', org, 'vehicle', vehicleId], queryFn: () => assignmentService.forVehicle(org, vehicleId!), enabled: !!org && !!vehicleId });
+}
+export function useDriverAssignments(driverId: string | undefined) {
+  const org = useOrgId();
+  return useQuery({ queryKey: ['assignments', org, 'driver', driverId], queryFn: () => assignmentService.forDriver(org, driverId!), enabled: !!org && !!driverId });
+}
+export const useRecordAssignment = () => useOrgMutation((org, a: { vehicleId: string; input: AssignmentInput }) => assignmentService.record(org, a.vehicleId, a.input));
+export const useEndAssignment = () => useOrgMutation((org, a: { vehicleId: string; id: string; endsAt?: string | null; reason: string }) => assignmentService.end(org, a.vehicleId, a.id, { endsAt: a.endsAt, reason: a.reason }));
+export const useVoidAssignment = () => useOrgMutation((org, a: { vehicleId: string; id: string; reason: string }) => assignmentService.void(org, a.vehicleId, a.id, a.reason));
+export const useConfirmAssignmentStart = () => useOrgMutation((org, a: { vehicleId: string; id: string; startsAt: string; reason: string }) => assignmentService.confirmStart(org, a.vehicleId, a.id, { startsAt: a.startsAt, reason: a.reason }));

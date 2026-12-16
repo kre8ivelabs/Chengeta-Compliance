@@ -23,6 +23,7 @@ import { ROUTES } from '@/constants/routes';
 import { ApiError, errorMessage } from '@/services/api/errors';
 import { VehicleFormModal } from '../components/VehicleFormModal';
 import { AssignDriverModal } from '../components/AssignDriverModal';
+import { AssignmentHistory } from '@/features/drivers/components/AssignmentHistory';
 import { ComplianceTab, InsuranceTab, InspectionsTab, OverviewTab, PermitsTab } from '../components/VehicleProfileTabs';
 
 const TABS = ['overview', 'compliance', 'documents', 'insurance', 'inspections', 'permits', 'activity'] as const;
@@ -127,7 +128,12 @@ export default function VehicleProfilePage() {
       </Card>
 
       <div role="tabpanel" aria-label={TAB_LABEL[tab]}>
-        {tab === 'overview' && <OverviewTab {...tabProps} activity={activity.data} onChangeDriver={() => setDriverOpen(true)} />}
+        {tab === 'overview' && (
+          <div className="space-y-5">
+            <OverviewTab {...tabProps} activity={activity.data} onChangeDriver={() => setDriverOpen(true)} />
+            {tabProps.vehicle.type !== 'Trailer' && <AssignmentHistory vehicleId={tabProps.vehicle.id} />}
+          </div>
+        )}
         {tab === 'compliance' && <ComplianceTab {...tabProps} />}
         {tab === 'documents' && (
           <DocumentsPanel

@@ -20,7 +20,7 @@ import { CategoryCards } from '@/features/compliance/components/CategoryCards';
 import { RecordsTable } from '@/features/compliance/components/RecordsTable';
 import { UpdateRecordModal, type RecordTarget } from '@/features/compliance/components/UpdateRecordModal';
 import { useAssignVehicle, useDriver, useDriverActivity, useDriverDocuments, useDriverEvaluation, useDriverRecords } from '@/hooks/useFleetQueries';
-import { usePermission } from '@/hooks/usePermission';
+import { useModuleEntitlement, usePermission } from '@/hooks/usePermission';
 import { usePageCrumb } from '@/hooks/usePageCrumb';
 import { useTabParam } from '@/hooks/useTabParam';
 import { isDemonstrationMode } from '@/config/env';
@@ -34,10 +34,12 @@ import { formatDate } from '@/utils/format';
 import { DriverFormModal } from '../components/DriverFormModal';
 import { AssignVehicleModal } from '../components/AssignVehicleModal';
 import { DRIVER_STATUS_TONE } from '../constants';
+import { AssignmentHistory } from '../components/AssignmentHistory';
+import { DriverFinesTab } from '@/features/fines/components/DriverFinesTab';
 
-const TABS = ['overview', 'licences', 'documents', 'vehicles', 'activity'] as const;
+const TABS = ['overview', 'licences', 'documents', 'vehicles', 'fines', 'activity'] as const;
 type Tab = (typeof TABS)[number];
-const TAB_LABEL: Record<Tab, string> = { overview: 'Overview', licences: 'Licences & certificates', documents: 'Documents', vehicles: 'Vehicles', activity: 'Activity' };
+const TAB_LABEL: Record<Tab, string> = { overview: 'Overview', licences: 'Licences & certificates', documents: 'Documents', vehicles: 'Vehicles', fines: 'Traffic fines', activity: 'Activity' };
 
 export default function DriverProfilePage() {
   const { driverId } = useParams();
@@ -50,7 +52,10 @@ export default function DriverProfilePage() {
   const canAssign = usePermission('drivers.assign');
   const assign = useAssignVehicle();
   const { notify } = useToast();
-  const [tab, setTab] = useTabParam(TABS, 'overview');
+  // The driver's fines view needs the traffic fines module.
+  const fines = useModuleEntitlement('traffic_fines');
+  const tabs = TABS.filter((t) => t !== 'fines' || fines.canOpen);
+  const [tab, setTab] = useTabParam(tabs, 'overview');
   const [editOpen, setEditOpen] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
   const [unassign, setUnassign] = useState<{ id: string; fleetNumber: string } | null>(null);
@@ -124,7 +129,7 @@ export default function DriverProfilePage() {
           value={tab}
           onChange={setTab}
           className="px-5"
-          items={TABS.map((t) => ({
+          items={tabs.map((t) => ({
             value: t,
             label: TAB_LABEL[t],
             count: t === 'documents' ? documents.data?.length : t === 'vehicles' ? d.assignedVehicles.length : undefined,
@@ -268,6 +273,13 @@ export default function DriverProfilePage() {
             </CardBody>
           </Card>
         )}
+        {tab === 'vehicles' && (
+          <div className="mt-5">
+            <AssignmentHistory driverId={d.id} />
+          </div>
+        )}
+
+        {tab === 'fines' && fines.canOpen && <DriverFinesTab driverId={d.id} />}
 
         {tab === 'activity' && (
           <Card>

@@ -81,6 +81,10 @@ async function main() {
         }),
       ),
     );
+    // Assignment history behind the current driver, so notices can be matched to who drove at the time.
+    await db.vehicleAssignment.create({
+      data: { organisationId: org.id, vehicleId: vehicles[0]!.id, driverId: driver.id, startsAt: new Date(Date.now() - 90 * 86_400_000), status: 'active', vehicleLabel: `${vehicles[0]!.fleetNumber} · ${vehicles[0]!.registration}`, driverName: `${driver.firstName} ${driver.lastName}`, reason: 'Sample assignment.', assignedBy: 'Seed' },
+    });
     // Captured records start as pending verification. Nothing here claims to be verified.
     for (const [i, v] of vehicles.entries()) {
       await db.complianceRecord.create({ data: { organisationId: org.id, vehicleId: v.id, category: 'vehicle_licence', reference: `LIC-${i + 1}`, issuer: 'ZINARA', issueDate: inDays(-200), expiryDate: inDays([20, 120, -5][i]!), officer: 'Seed' } });

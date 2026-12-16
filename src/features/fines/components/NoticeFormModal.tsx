@@ -26,6 +26,7 @@ export function NoticeFormModal({ notice, onClose }: { notice?: FineNoticeView; 
     offenceDescription: notice?.offenceDescription ?? '',
     offenceCode: notice?.offenceCode ?? '',
     offenceDate: notice?.offenceDate ?? today,
+    offenceTime: notice?.offenceTime ?? '',
     noticeDate: notice?.noticeDate ?? today,
     location: notice?.location ?? '',
     amount: notice?.amount ? String(notice.amount.amount) : '',
@@ -44,6 +45,7 @@ export function NoticeFormModal({ notice, onClose }: { notice?: FineNoticeView; 
       offenceDescription: v.offenceDescription.trim(),
       offenceCode: v.offenceCode.trim() || undefined,
       offenceDate: v.offenceDate,
+      offenceTime: v.offenceTime || null,
       noticeDate: v.noticeDate,
       location: v.location.trim() || undefined,
       amount: v.amount.trim() ? { amount: Number(v.amount), currency: v.currency } : null,
@@ -98,6 +100,7 @@ export function NoticeFormModal({ notice, onClose }: { notice?: FineNoticeView; 
         <FormField label="Offence code">{(ids) => <Input id={ids.id} value={v.offenceCode} onChange={(e) => set({ offenceCode: e.target.value })} />}</FormField>
         <FormField label="Location">{(ids) => <Input id={ids.id} value={v.location} onChange={(e) => set({ location: e.target.value })} />}</FormField>
         <FormField label="Offence date" required error={err('offenceDate')}>{(ids) => <Input id={ids.id} type="date" max={today} value={v.offenceDate} onChange={(e) => set({ offenceDate: e.target.value })} />}</FormField>
+        <FormField label="Offence time" hint="As shown on the notice (Central Africa Time). Used to find the driver assigned at that moment." error={err('offenceTime')}>{(ids) => <Input id={ids.id} type="time" value={v.offenceTime} onChange={(e) => set({ offenceTime: e.target.value })} />}</FormField>
         <FormField label="Notice date" required error={err('noticeDate')}>{(ids) => <Input id={ids.id} type="date" max={today} value={v.noticeDate} onChange={(e) => set({ noticeDate: e.target.value })} />}</FormField>
         <FormField label="Amount on the notice" error={err('amount')} hint="Leave blank if the notice shows none.">{(ids) => <Input id={ids.id} inputMode="decimal" value={v.amount} onChange={(e) => set({ amount: e.target.value })} />}</FormField>
         <FormField label="Currency">{(ids) => <Select id={ids.id} value={v.currency} onChange={(e) => set({ currency: e.target.value as Currency })} options={CURRENCIES.map((c) => ({ value: c, label: c }))} />}</FormField>

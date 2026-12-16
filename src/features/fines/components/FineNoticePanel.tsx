@@ -25,7 +25,7 @@ import {
   useStartFinePayment,
   useVerifyFine,
 } from '@/hooks/useFineQueries';
-import { usePermission } from '@/hooks/usePermission';
+import { useModuleEntitlement, usePermission } from '@/hooks/usePermission';
 import { ROUTES } from '@/constants/routes';
 import { DISPUTE_FLOW, FINE_ATTEMPT_LABEL, FINE_DISPUTE_LABEL, FINE_SOURCE_LABEL, OFFICIAL_FINE_PORTAL, OPEN_ATTEMPT, OPEN_DISPUTE } from '@/domain/fines';
 import { formatMoney } from '@/domain/money';
@@ -36,6 +36,8 @@ import { formatDate, formatDateTime } from '@/utils/format';
 import { toIsoDate } from '@/utils/dates';
 import { DisputeBadge, PaymentBadge, VerificationBadge } from './FineBadges';
 import { NoticeFormModal } from './NoticeFormModal';
+import { AttributionSection } from './AttributionSection';
+import { AttributionBadge } from './FineBadges';
 
 type Action = null | 'verify' | 'receipt' | 'dispute' | 'dispute_status' | 'cancel' | 'attempt_failed' | 'attempt_cancelled' | 'reject_receipt' | 'confirm_handoff';
 
@@ -62,11 +64,18 @@ export function FineNoticePanel({ id, onClose }: { id: string; onClose: () => vo
 }
 
 function Body({ n }: { n: FineNoticeDetail }) {
+  // Permissions from the role, features from the plan (Professional and above). Display only: the API enforces both.
+  const verification = useModuleEntitlement('traffic_fines').available;
+  const handoff = useModuleEntitlement('traffic_fines').available;
+  const attribution = useModuleEntitlement('traffic_fines').available;
   const canWrite = usePermission('fines.update');
-  const canVerify = usePermission('fines.verify');
-  const canVerifyReceipt = usePermission('fines.payment.verify');
-  const canDispute = usePermission('fines.dispute.manage');
-  const canPay = usePermission('fines.payment.initiate');
+  const canVerify = usePermission('fines.verify') && verification;
+  const canVerifyReceipt = usePermission('fines.payment.verify') && verification;
+  const canDispute = usePermission('fines.dispute.manage') && verification;
+  const mayPay = usePermission('fines.payment.initiate');
+  const canPay = mayPay && handoff;
+  const canRecordReceipt = mayPay && verification;
+  const canAttribute = usePermission('fines.attribution.manage') && attribution;
   const drivers = useDrivers();
   const { notify } = useToast();
   const verify = useVerifyFine();
@@ -114,7 +123,8 @@ function Body({ n }: { n: FineNoticeDetail }) {
       <DescriptionList
         items={[
           { label: 'Vehicle', value: n.vehicleId ? <Link className="text-brand hover:underline" to={`${ROUTES.vehicles}/${n.vehicleId}`}>{n.vehicleLabel}</Link> : <span className="text-ink-muted">Not matched ({n.registration})</span> },
-          { label: 'Driver', value: n.driverName ? `${n.driverName}${n.driverVerifiedBy ? ` (confirmed by ${n.driverVerifiedBy})` : ''}` : <span className="text-ink-muted">Not assigned</span> },
+          { label: 'Driver', value: <span className="inline-flex flex-wrap items-center gap-1.5">{n.driverName ?? <span className="text-ink-muted">{n.attribution.suggestedDriverName ? `Suggested: ${n.attribution.suggestedDriverName}` : 'Not linked'}</span>}<AttributionBadge value={n.attributionStatus} /></span> },
+          { label: 'Offence time', value: n.offenceTime ?? <span className="text-ink-muted">Not on the notice</span> },
           { label: 'Amount', value: n.amount ? `${formatMoney(n.amount)}${n.amountVerified ? '' : ' (not verified)'}` : <span className="text-ink-muted">Not recorded</span> },
           { label: 'Offence code', value: n.offenceCode ?? '—' },
           { label: 'Location', value: n.location ?? '—' },
@@ -142,7 +152,7 @@ function Body({ n }: { n: FineNoticeDetail }) {
             Pay on the official portal
           </Button>
         )}
-        {canPay && !settled && (
+        {canRecordReceipt && !settled && (
           <Button size="sm" variant="secondary" onClick={() => setAction('receipt')}>
             Record official receipt
           </Button>
@@ -175,12 +185,16 @@ function Body({ n }: { n: FineNoticeDetail }) {
             and confirm what it shows. CHENGETA is not connected to it and cannot check for you.
           </p>
           <Checkbox label="The amount shown on the official portal matches the amount recorded here" checked={f.amountVerified} disabled={!n.amount} onChange={(e) => set({ amountVerified: e.target.checked })} />
-          <FormField label="Driver responsible (optional)">
-            {(ids) => <Select id={ids.id} value={f.driverId} onChange={(e) => set({ driverId: e.target.value })} placeholder="Not assigned" options={(drivers.data ?? []).map((d) => ({ value: d.id, label: `${d.firstName} ${d.lastName}` }))} />}
-          </FormField>
+          {canAttribute ? (
+            <FormField label="Driver responsible" hint="Leave as matched to keep the attribution from the assignment history. Choosing a driver records a reviewer decision.">
+              {(ids) => <Select id={ids.id} value={f.driverId} onChange={(e) => set({ driverId: e.target.value })} placeholder="Keep the matched attribution" options={(drivers.data ?? []).map((d) => ({ value: d.id, label: `${d.firstName} ${d.lastName}${d.id === n.attribution.suggestedDriverId ? ' (suggested)' : ''}` }))} />}
+            </FormField>
+          ) : (
+            <p className="text-2xs text-ink-secondary">The driver is matched from the assignment history once the notice is verified.</p>
+          )}
           <FormField label="Note">{(ids) => <Input id={ids.id} value={f.note} onChange={(e) => set({ note: e.target.value })} placeholder="What you checked" />}</FormField>
           <div className="flex gap-2">
-            <Button size="sm" loading={verify.isPending} onClick={() => void run(() => verify.mutateAsync({ id: n.id, amountVerified: f.amountVerified, driverId: f.driverId || null, note: f.note.trim() || undefined }), 'Notice verified')}>
+            <Button size="sm" loading={verify.isPending} onClick={() => void run(() => verify.mutateAsync({ id: n.id, amountVerified: f.amountVerified, ...(canAttribute && f.driverId && f.driverId !== n.driverId ? { driverId: f.driverId } : {}), note: f.note.trim() || undefined }), 'Notice verified')}>
               Confirm verification
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setAction(null)}>
@@ -311,6 +325,16 @@ function Body({ n }: { n: FineNoticeDetail }) {
             </Button>
           </div>
         </div>
+      )}
+
+      {attribution ? (
+        <AttributionSection n={n} />
+      ) : (
+        !(verification && handoff) && (
+          <p className="rounded-md bg-workspace px-3 py-2 text-xs text-ink-secondary" data-testid="paymyfines-upgrade">
+            PayMyFines workflows (verification and disputes, official-portal payment, receipts and driver attribution) are included from the Professional plan. An administrator can upgrade under Subscription &amp; Billing.
+          </p>
+        )
       )}
 
       {/* ---------- Receipts ---------- */}

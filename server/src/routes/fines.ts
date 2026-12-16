@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Router, type Request } from 'express';
 import { z } from 'zod';
 import type { Db } from '../db.ts';
@@ -7,10 +8,11 @@ import { requirePermission, tenantOf } from '../context.ts';
 import { writeAudit } from '../audit.ts';
 import { conflict, forbidden, HttpError, invalid, notFound } from '../errors.ts';
 import { assertWritable } from '../entitlements.ts';
-import { loadSettings } from '../evaluation.ts';
-import { channelProviders } from '../email.ts';
 import { encryptSecret, secretHint } from '../secrets.ts';
 import { FINE_ADAPTERS } from '../fines/providers.ts';
+import { notifyFine } from '../fineNotify.ts';
+import { applyAttribution, evaluateNotice, offenceAtFor, rematchNotice, type AttributionActor } from '../attribution.ts';
+import { isOffenceTime, type AttributionConfidence, type AttributionMethod, type AttributionStatus } from '../../../src/domain/fineAttribution.ts';
 import { isoDate, parse, uuid } from '../validation.ts';
 import { csvToObjects } from '../../../src/domain/csv.ts';
 import { normaliseRegistration } from '../../../src/domain/tolls.ts';
@@ -29,7 +31,8 @@ import {
   type FinePaymentStatus,
 } from '../../../src/domain/fines.ts';
 import { CURRENCIES, type Currency } from '../../../src/types/compliance.ts';
-import type { FineNoticeDetail, FineNoticeView, FinePaymentHistoryRow, FineProviderView } from '../../../src/types/fines.ts';
+import type { BulkPaymentResult, DriverFinesView, FineAttributionEventView, FineAttributionRequestView, FineAttributionView, FineNoticeDetail, FineNoticeView, FinePaymentHistoryRow, FineProviderView } from '../../../src/types/fines.ts';
+import type { FineAttributionEvent as EventRow, FineAttributionRequest as RequestRow } from '../../generated/client.ts';
 
 type Tx = Prisma.TransactionClient;
 const currency = z.enum(CURRENCIES as unknown as [Currency, ...Currency[]]);
@@ -43,6 +46,12 @@ const noticeInput = z
     offenceDescription: z.string().trim().min(3, 'Describe the offence as it appears on the notice.').max(500),
     offenceCode: z.string().trim().max(40).optional(),
     offenceDate: isoDate,
+    offenceTime: z
+      .string()
+      .trim()
+      .refine((v) => v === '' || isOffenceTime(v), 'Enter the time as HH:MM (24-hour).')
+      .nullish()
+      .transform((v) => v || null),
     noticeDate: isoDate,
     location: z.string().trim().max(200).optional(),
     amount: z.object({ amount: z.number().positive().max(1e7), currency }).nullable().default(null),
@@ -70,6 +79,58 @@ async function labels(db: Db | Tx, orgId: string) {
 }
 type Labels = Awaited<ReturnType<typeof labels>>;
 
+type Candidate = { assignmentId: string; driverId: string; startsAt: string; endsAt: string | null };
+
+function attributionView(n: NoticeRow, l: Labels): FineAttributionView {
+  return {
+    status: n.attributionStatus as AttributionStatus,
+    method: n.attributionMethod as AttributionMethod,
+    confidence: n.attributionConfidence as AttributionConfidence,
+    reason: n.attributionReason,
+    suggestedDriverId: n.suggestedDriverId,
+    suggestedDriverName: n.suggestedDriverId ? (l.drivers.get(n.suggestedDriverId) ?? null) : null,
+    assignmentId: n.attributionAssignmentId,
+    candidates: ((n.attributionCandidates ?? []) as unknown as Candidate[]).map((c) => ({ ...c, driverName: l.drivers.get(c.driverId) ?? null })),
+    attributedAt: n.attributedAt?.toISOString() ?? null,
+    attributedBy: n.attributedBy,
+  };
+}
+
+const eventView = (e: EventRow, ref?: string): FineAttributionEventView => ({
+  id: e.id,
+  noticeId: e.noticeId,
+  ...(ref ? { noticeReference: ref } : {}),
+  kind: e.kind,
+  fromStatus: e.fromStatus as AttributionStatus | null,
+  toStatus: e.toStatus as AttributionStatus,
+  fromDriverId: e.fromDriverId,
+  fromDriverName: e.fromDriverName,
+  toDriverId: e.toDriverId,
+  toDriverName: e.toDriverName,
+  method: e.method as AttributionMethod,
+  reason: e.reason,
+  actor: e.actor,
+  at: e.at.toISOString(),
+});
+
+const requestView = (r: RequestRow, n: { noticeReference: string; registration: string }, l: Labels, userId: string | null): FineAttributionRequestView => ({
+  id: r.id,
+  noticeId: r.noticeId,
+  noticeReference: n.noticeReference,
+  registration: n.registration,
+  kind: r.kind as FineAttributionRequestView['kind'],
+  proposedDriverId: r.proposedDriverId,
+  proposedDriverName: r.proposedDriverId ? (l.drivers.get(r.proposedDriverId) ?? null) : null,
+  reason: r.reason,
+  status: r.status as FineAttributionRequestView['status'],
+  requestedBy: r.requestedBy,
+  mine: !!userId && r.requestedById === userId,
+  resolvedBy: r.resolvedBy,
+  resolution: r.resolution,
+  createdAt: r.createdAt.toISOString(),
+  resolvedAt: r.resolvedAt?.toISOString() ?? null,
+});
+
 function noticeView(n: NoticeRow, l: Labels): FineNoticeView {
   const v = n.vehicleId ? l.vehicles.get(n.vehicleId) : undefined;
   const base: FineNoticeLike = {
@@ -85,6 +146,9 @@ function noticeView(n: NoticeRow, l: Labels): FineNoticeView {
     verification: n.verification as FineNoticeLike['verification'],
     paymentStatus: n.paymentStatus as FinePaymentStatus,
     disputeStatus: n.disputeStatus as FineDisputeStatus,
+    driverId: n.driverId,
+    driverName: n.driverId ? (l.drivers.get(n.driverId) ?? null) : null,
+    attributionStatus: n.attributionStatus as AttributionStatus,
   };
   return {
     ...base,
@@ -94,6 +158,9 @@ function noticeView(n: NoticeRow, l: Labels): FineNoticeView {
     driverId: n.driverId,
     driverName: n.driverId ? (l.drivers.get(n.driverId) ?? null) : null,
     driverVerifiedBy: n.driverVerifiedBy,
+    attributionStatus: n.attributionStatus as AttributionStatus,
+    attribution: attributionView(n, l),
+    offenceTime: n.offenceTime,
     offenceDescription: n.offenceDescription,
     offenceCode: n.offenceCode,
     location: n.location,
@@ -110,29 +177,6 @@ function noticeView(n: NoticeRow, l: Labels): FineNoticeView {
   };
 }
 
-/** Event notifications for fines. Email, SMS and WhatsApp are logged as not sent until a provider exists. */
-async function notifyFine(tx: Tx, env: Env, orgId: string, notice: NoticeRow, title: string, reason: string) {
-  const settings = await loadSettings(tx as unknown as Db, orgId);
-  const providers = channelProviders(env);
-  const rows: Prisma.NotificationAttemptCreateManyInput[] = (['in_app', 'email', 'sms', 'whatsapp'] as const).map((channel) => {
-    const enabled = settings.notifications.channels[channel];
-    const status = !enabled ? 'disabled' : channel === 'in_app' ? 'delivered' : providers[channel] ? 'queued' : 'not_sent_provider_not_configured';
-    const name = channel === 'email' ? 'email' : channel === 'sms' ? 'SMS' : 'WhatsApp';
-    return {
-      organisationId: orgId,
-      alertId: null,
-      subjectType: 'fine',
-      subjectId: notice.id,
-      alertTitle: title,
-      channel,
-      recipient: channel === 'in_app' ? 'Organisation alert inbox' : 'Fines contacts',
-      recipientId: null,
-      status,
-      reason: status === 'disabled' ? 'Channel is turned off in organisation settings.' : status === 'delivered' ? `${reason}: shown in the CHENGETA alert inbox.` : status === 'queued' ? `${reason}: queued for the configured ${name} provider.` : `${reason}: not sent because no ${name} provider is configured.`,
-    };
-  });
-  await tx.notificationAttempt.createMany({ data: rows });
-}
 
 export function fineRoutes(db: Db, env: Env): Router {
   const r = Router();
@@ -152,12 +196,15 @@ export function fineRoutes(db: Db, env: Env): Router {
   };
   const one = async (orgId: string, n: NoticeRow) => noticeView(n, await labels(db, orgId));
 
-  const detail = async (orgId: string, n: NoticeRow): Promise<FineNoticeDetail> => {
-    const [view, attempts, payments, disputes] = await Promise.all([
-      one(orgId, n),
+  const detail = async (orgId: string, n: NoticeRow, userId: string | null = null): Promise<FineNoticeDetail> => {
+    const l = await labels(db, orgId);
+    const [view, attempts, payments, disputes, events, requests] = await Promise.all([
+      noticeView(n, l),
       db.finePaymentAttempt.findMany({ where: { noticeId: n.id, organisationId: orgId }, orderBy: { createdAt: 'desc' } }),
       db.finePaymentRecord.findMany({ where: { noticeId: n.id, organisationId: orgId }, orderBy: { createdAt: 'desc' } }),
       db.fineDispute.findMany({ where: { noticeId: n.id, organisationId: orgId }, orderBy: { createdAt: 'desc' } }),
+      db.fineAttributionEvent.findMany({ where: { noticeId: n.id, organisationId: orgId }, orderBy: { at: 'desc' } }),
+      db.fineAttributionRequest.findMany({ where: { noticeId: n.id, organisationId: orgId }, orderBy: { createdAt: 'desc' } }),
     ]);
     return {
       ...view,
@@ -165,10 +212,64 @@ export function fineRoutes(db: Db, env: Env): Router {
       attempts: attempts.map((a) => ({ id: a.id, status: a.status as FineAttemptStatus, officialUrl: a.officialUrl, initiatedBy: a.initiatedBy, resolution: a.resolution, createdAt: a.createdAt.toISOString(), resolvedAt: a.resolvedAt?.toISOString() ?? null })),
       payments: payments.map((p) => ({ id: p.id, evidence: p.evidence as 'verified_official_receipt' | 'provider_confirmation', receiptNumber: p.receiptNumber, amount: { amount: p.amountMinor / 100, currency: p.currency as Currency }, paidAt: p.paidAt, documentId: p.documentId, status: p.status as 'pending_verification' | 'verified' | 'rejected', recordedBy: p.recordedBy, verifiedBy: p.verifiedBy, verifiedAt: p.verifiedAt?.toISOString() ?? null, rejectionReason: p.rejectionReason })),
       disputes: disputes.map((d) => ({ id: d.id, status: d.status as FineDisputeStatus, reason: d.reason, officialReference: d.officialReference, outcome: d.outcome, openedBy: d.openedBy, createdAt: d.createdAt.toISOString(), history: (d.history ?? []) as unknown as FineNoticeDetail['history'] })),
+      attributionEvents: events.map((e) => eventView(e)),
+      attributionRequests: requests.map((r) => requestView(r, n, l, userId)),
     };
   };
 
   const pushHistory = (n: NoticeRow, entry: object) => [...(n.history as object[]), entry] as Prisma.InputJsonValue;
+
+  const actorOf = (req: Request): AttributionActor => {
+    const t = tenantOf(req);
+    return { name: t.auth.name, userId: t.auth.userId };
+  };
+
+  type Decision = { action: 'confirm'; driverId?: string } | { action: 'correct' | 'assign'; driverId: string } | { action: 'unassign' } | { action: 'rematch' };
+
+  /**
+   * A reviewer's decision on the driver of a notice. The method recorded
+   * follows from the state: replacing a linked driver is a correction,
+   * choosing the suggested or a candidate driver is a confirmation, and any
+   * other driver is an assignment after investigation.
+   */
+  const decide = async (tx: Tx, req: Request, n: NoticeRow, d: Decision, reason: string): Promise<NoticeRow> => {
+    const actor = actorOf(req);
+    const candidates = (n.attributionCandidates ?? []) as unknown as Candidate[];
+    if (d.action === 'rematch') return rematchNotice(tx, env, req, actor, n, { force: true, note: reason });
+    if (d.action === 'unassign') {
+      if (!n.driverId && n.attributionMethod === 'reviewer_unassigned') throw conflict('This notice is already recorded as having no identifiable driver.');
+      return applyAttribution(tx, env, req, actor, n, { status: 'unassigned', method: 'reviewer_unassigned', confidence: 'confirmed', driverId: null, suggestedDriverId: n.suggestedDriverId, assignmentId: null, candidates, reason: 'A reviewer found no identifiable driver.' }, n.driverId ? 'corrected' : 'unassigned', { note: reason });
+    }
+    const driverId = d.action === 'confirm' ? (d.driverId ?? n.suggestedDriverId) : d.driverId;
+    if (!driverId) throw conflict('There is no suggested driver to confirm. Assign a driver after investigation instead.');
+    const driver = await tx.driver.findFirst({ where: { id: driverId, organisationId: n.organisationId } });
+    if (!driver) throw notFound('Driver');
+    const candidate = candidates.find((c) => c.driverId === driverId);
+    if (d.action === 'confirm' && driverId !== n.suggestedDriverId && !candidate) throw invalid('Only the suggested driver or one of the candidate drivers can be confirmed. Use assign for another driver.');
+    if (n.driverId === driverId && n.attributionStatus === 'matched' && (n.attributionMethod === 'reviewer_confirmed' || n.attributionMethod === 'reviewer_corrected' || n.attributionMethod === 'reviewer_assigned')) throw conflict('This driver is already confirmed for the notice.');
+    const method: AttributionMethod = n.driverId && n.driverId !== driverId ? 'reviewer_corrected' : driverId === n.suggestedDriverId || candidate ? 'reviewer_confirmed' : 'reviewer_assigned';
+    const kind = method === 'reviewer_corrected' ? 'corrected' : method === 'reviewer_confirmed' ? 'confirmed' : 'assigned';
+    const name = `${driver.firstName} ${driver.lastName}`;
+    return applyAttribution(
+      tx,
+      env,
+      req,
+      actor,
+      n,
+      {
+        status: 'matched',
+        method,
+        confidence: 'confirmed',
+        driverId,
+        suggestedDriverId: n.suggestedDriverId,
+        assignmentId: candidate?.assignmentId ?? (driverId === n.suggestedDriverId ? n.attributionAssignmentId : null),
+        candidates,
+        reason: method === 'reviewer_assigned' ? `${name} assigned by a reviewer after investigation; the assignment history did not show this driver.` : method === 'reviewer_corrected' ? `Corrected to ${name} by a reviewer.` : `${name} confirmed by a reviewer.`,
+      },
+      kind,
+      { note: reason, evidence: { previousMethod: n.attributionMethod, previousDriverId: n.driverId } },
+    );
+  };
 
   // ---------------- Read ----------------
   r.get('/fines/summary', async (req, res) => {
@@ -185,6 +286,9 @@ export function fineRoutes(db: Db, env: Env): Router {
     if (q.verification) where.verification = q.verification;
     if (q.disputeStatus) where.disputeStatus = q.disputeStatus;
     if (q.vehicleId) where.vehicleId = q.vehicleId;
+    if (q.driverId) where.driverId = q.driverId;
+    if (q.attributionStatus) where.attributionStatus = q.attributionStatus;
+    if (q.from || q.to) where.offenceDate = { ...(q.from ? { gte: q.from } : {}), ...(q.to ? { lte: q.to } : {}) };
     if (q.q) where.OR = [{ noticeReference: { contains: q.q, mode: 'insensitive' } }, { registration: { contains: q.q, mode: 'insensitive' } }, { offenceDescription: { contains: q.q, mode: 'insensitive' } }];
     const rows = await db.fineNotice.findMany({ where, orderBy: { noticeDate: 'desc' }, take: 5000 });
     const l = await labels(db, orgId);
@@ -193,7 +297,7 @@ export function fineRoutes(db: Db, env: Env): Router {
 
   r.get('/fines/notices/:id', async (req, res) => {
     const { orgId } = tenantOf(req);
-    res.json({ data: await detail(orgId, await findNotice(orgId, req.params.id)) });
+    res.json({ data: await detail(orgId, await findNotice(orgId, req.params.id), tenantOf(req).auth.userId) });
   });
 
   r.get('/fines/payments', async (req, res) => {
@@ -232,12 +336,16 @@ export function fineRoutes(db: Db, env: Env): Router {
         offenceDescription: input.offenceDescription,
         offenceCode: input.offenceCode || null,
         offenceDate: input.offenceDate,
+        offenceTime: input.offenceTime,
+        offenceAt: offenceAtFor(input.offenceDate, input.offenceTime),
         noticeDate: input.noticeDate,
         location: input.location || null,
         amountMinor: input.amount ? toMinor(input.amount.amount) : null,
         currency: input.amount?.currency ?? null,
         notes: input.notes,
         source,
+        attributionStatus: 'unverified',
+        attributionReason: '',
         recordedBy: tenantOf(req).auth.name,
         history: [historyEntry(req, source === 'import' ? 'imported' : 'recorded', 'Recorded as unverified until checked on the official portal.')],
       },
@@ -249,10 +357,10 @@ export function fineRoutes(db: Db, env: Env): Router {
     if (await db.fineNotice.findFirst({ where: { organisationId: t.orgId, referenceKey: normaliseNoticeReference(input.noticeReference) } })) throw conflict('This notice reference is already recorded.');
     const l = await labels(db, t.orgId);
     const n = await db.$transaction(async (tx) => {
-      const n = await createNotice(tx, req, t.orgId, l, input, 'manual');
-      await writeAudit(tx, req, { entity: 'fine', entityId: n.id, vehicleId: n.vehicleId, action: 'created', summary: `recorded traffic notice ${n.noticeReference}${n.vehicleId ? ' for' : ' (no matching vehicle)'}` });
-      await notifyFine(tx, env, t.orgId, n, `New traffic notice ${n.noticeReference}`, 'New notice');
-      return n;
+      const created = await createNotice(tx, req, t.orgId, l, input, 'manual');
+      await writeAudit(tx, req, { entity: 'fine', entityId: created.id, vehicleId: created.vehicleId, action: 'created', summary: `recorded traffic notice ${created.noticeReference}${created.vehicleId ? ' for' : ' (no matching vehicle)'}` });
+      await notifyFine(tx, env, t.orgId, created, `New traffic notice ${created.noticeReference}`, 'New notice');
+      return rematchNotice(tx, env, req, actorOf(req), created);
     });
     res.status(201).json({ data: noticeView(n, l) });
   });
@@ -276,6 +384,7 @@ export function fineRoutes(db: Db, env: Env): Router {
         offenceDescription: row.offence,
         offenceCode: row.offence_code || undefined,
         offenceDate: row.offence_date,
+        offenceTime: row.offence_time || undefined,
         noticeDate: row.notice_date,
         location: row.location || undefined,
         amount: amount != null ? { amount, currency: (row.currency ?? '').toUpperCase() } : null,
@@ -290,7 +399,8 @@ export function fineRoutes(db: Db, env: Env): Router {
     if (!body.dryRun && accepted.length) {
       const l = await labels(db, t.orgId);
       await db.$transaction(async (tx) => {
-        for (const input of accepted) await createNotice(tx, req, t.orgId, l, input, 'import');
+        // Matching runs per row; notifications for imported rows are left to the Fines Centre review queue.
+        for (const input of accepted) await rematchNotice(tx, env, req, actorOf(req), await createNotice(tx, req, t.orgId, l, input, 'import'), { notify: false });
         await writeAudit(tx, req, { entity: 'fine', entityId: t.orgId, action: 'imported', summary: `imported ${accepted.length} traffic notice${accepted.length === 1 ? '' : 's'} as unverified.` });
       });
     }
@@ -316,6 +426,8 @@ export function fineRoutes(db: Db, env: Env): Router {
           offenceDescription: input.offenceDescription,
           offenceCode: input.offenceCode || null,
           offenceDate: input.offenceDate,
+          offenceTime: input.offenceTime,
+          offenceAt: offenceAtFor(input.offenceDate, input.offenceTime),
           noticeDate: input.noticeDate,
           location: input.location || null,
           amountMinor: input.amount ? toMinor(input.amount.amount) : null,
@@ -328,7 +440,9 @@ export function fineRoutes(db: Db, env: Env): Router {
         },
       });
       await writeAudit(tx, req, { entity: 'fine', entityId: n.id, vehicleId: u.vehicleId, action: 'updated', summary: `corrected traffic notice ${u.noticeReference}; it must be verified again.` });
-      return u;
+      // A reviewer's driver decision stands unless the facts it rests on changed.
+      const factsChanged = u.vehicleId !== n.vehicleId || u.offenceDate !== n.offenceDate || u.offenceTime !== n.offenceTime;
+      return rematchNotice(tx, env, req, actorOf(req), u, factsChanged ? { force: true, note: 'Vehicle or offence date/time on the notice changed; earlier driver decision set aside for review.' } : {});
     });
     res.json({ data: noticeView(updated, l) });
   });
@@ -339,6 +453,8 @@ export function fineRoutes(db: Db, env: Env): Router {
     const body = parse(z.object({ amountVerified: z.boolean(), driverId: uuid.nullable().optional(), note: z.string().trim().max(1000).optional() }), req.body);
     const n = await findNotice(t.orgId, req.params.id);
     if (body.amountVerified && n.amountMinor == null) throw invalid('Record the amount shown on the official portal before confirming it.');
+    // Naming the driver is an attribution decision, so it needs that permission too.
+    if (body.driverId !== undefined && !t.permissions.has('fines.attribution.manage')) throw forbidden('Confirming the driver needs the permission to manage driver attribution.');
     if (body.driverId && !(await db.driver.findFirst({ where: { id: body.driverId, organisationId: t.orgId } }))) throw notFound('Driver');
     const updated = await db.$transaction(async (tx) => {
       const u = await tx.fineNotice.update({
@@ -348,12 +464,12 @@ export function fineRoutes(db: Db, env: Env): Router {
           amountVerified: body.amountVerified,
           lastVerifiedAt: new Date(),
           lastVerifiedBy: t.auth.name,
-          ...(body.driverId !== undefined ? { driverId: body.driverId, driverVerifiedBy: body.driverId ? t.auth.name : null } : {}),
           history: pushHistory(n, historyEntry(req, 'verified', body.note ?? 'Checked against the official portal.')),
         },
       });
       await writeAudit(tx, req, { entity: 'fine', entityId: n.id, vehicleId: n.vehicleId, driverId: body.driverId ?? null, action: 'verified', summary: `verified traffic notice ${n.noticeReference} against the official portal${body.amountVerified ? ', including the amount' : ''}.` });
-      return u;
+      if (body.driverId === undefined) return rematchNotice(tx, env, req, actorOf(req), u);
+      return decide(tx, req, u, body.driverId ? { action: body.driverId === u.suggestedDriverId ? 'confirm' : u.driverId ? 'correct' : 'assign', driverId: body.driverId } : { action: 'unassign' }, body.note || 'Driver confirmed while verifying the notice on the official portal.');
     });
     res.json({ data: await one(t.orgId, updated) });
   });
@@ -373,30 +489,221 @@ export function fineRoutes(db: Db, env: Env): Router {
   });
 
   // ---------------- Official-portal payment handoff ----------------
-  r.post('/fines/notices/:id/payments', async (req, res) => {
-    const t = requirePermission(req, 'fines.payment.initiate');
-    const key = req.get('Idempotency-Key');
-    if (!key || !/^[A-Za-z0-9_-]{16,128}$/.test(key)) throw invalid('Send an Idempotency-Key header (16 to 128 letters, digits, - or _).');
+  const KEY_RE = /^[A-Za-z0-9_-]{16,128}$/;
+  const adapter = FINE_ADAPTERS.paymyfines!;
+
+  /**
+   * Opens one official-portal handoff for a notice, or returns the earlier one
+   * for the same key. The notice row is locked so two keys cannot both start
+   * a payment, and the usual blockers (unverified, disputed, already in
+   * progress or settled) apply to every notice, also in bulk.
+   */
+  const handoff = async (req: Request, noticeId: string, key: string) => {
+    const t = tenantOf(req);
     const replay = await db.finePaymentAttempt.findUnique({ where: { organisationId_idempotencyKey: { organisationId: t.orgId, idempotencyKey: key } } });
     if (replay) {
-      if (replay.noticeId !== req.params.id) throw conflict('This Idempotency-Key was used for another notice.');
-      const n = await findNotice(t.orgId, req.params.id);
-      return void res.status(200).json({ data: { attemptId: replay.id, officialUrl: replay.officialUrl, noticeReference: n.noticeReference, replayed: true, notice: await one(t.orgId, n) } });
+      if (replay.noticeId !== noticeId) throw conflict('This Idempotency-Key was used for another notice.');
+      return { a: replay, u: await findNotice(t.orgId, noticeId), replayed: true };
     }
-    const adapter = FINE_ADAPTERS.paymyfines!;
-    const result = await db.$transaction(async (tx) => {
-      // Lock the notice row so two different keys cannot both start a payment.
-      await tx.$queryRaw`SELECT id FROM "FineNotice" WHERE id = ${req.params.id} AND "organisationId" = ${t.orgId} FOR UPDATE`;
-      const n = await findNotice(t.orgId, req.params.id, tx);
+    return db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "FineNotice" WHERE id = ${noticeId} AND "organisationId" = ${t.orgId} FOR UPDATE`;
+      const n = await findNotice(t.orgId, noticeId, tx);
       const blocker = paymentBlocker({ verification: n.verification as 'verified', paymentStatus: n.paymentStatus as FinePaymentStatus, disputeStatus: n.disputeStatus as FineDisputeStatus, amountVerified: n.amountVerified });
       if (blocker) throw new HttpError(409, 'payment_not_allowed', blocker);
       const officialUrl = adapter.officialPaymentUrl(n.noticeReference);
       const a = await tx.finePaymentAttempt.create({ data: { organisationId: t.orgId, noticeId: n.id, idempotencyKey: key, officialUrl, initiatedBy: t.auth.name, initiatedById: t.auth.userId } });
       const u = await tx.fineNotice.update({ where: { id: n.id }, data: { paymentStatus: 'pending_payment', history: pushHistory(n, historyEntry(req, 'payment_handoff', 'Official portal opened. Not paid until an official receipt is verified.')) } });
-      await writeAudit(tx, req, { entity: 'fine', entityId: n.id, vehicleId: n.vehicleId, action: 'payment_initiated', summary: `opened the official portal to pay traffic notice ${n.noticeReference}.` });
-      return { a, u };
+      await writeAudit(tx, req, { entity: 'fine', entityId: n.id, vehicleId: n.vehicleId, driverId: n.driverId, action: 'payment_initiated', summary: `opened the official portal to pay traffic notice ${n.noticeReference}.` });
+      return { a, u, replayed: false };
     });
-    res.status(201).json({ data: { attemptId: result.a.id, officialUrl: result.a.officialUrl, noticeReference: result.u.noticeReference, replayed: false, notice: await one(t.orgId, result.u) } });
+  };
+
+  r.post('/fines/notices/:id/payments', async (req, res) => {
+    const t = requirePermission(req, 'fines.payment.initiate');
+    const key = req.get('Idempotency-Key');
+    if (!key || !KEY_RE.test(key)) throw invalid('Send an Idempotency-Key header (16 to 128 letters, digits, - or _).');
+    const { a, u, replayed } = await handoff(req, req.params.id, key);
+    res.status(replayed ? 200 : 201).json({ data: { attemptId: a.id, officialUrl: a.officialUrl, noticeReference: u.noticeReference, replayed, notice: await one(t.orgId, u) } });
+  });
+
+  /**
+   * Bulk selection: one handoff per notice, each with its own derived key and
+   * the same checks as a single payment. Nothing is paid here; every notice
+   * still needs its own official receipt verified by a second person.
+   */
+  r.post('/fines/payments/bulk', async (req, res) => {
+    const t = requirePermission(req, 'fines.payment.initiate');
+    const key = req.get('Idempotency-Key');
+    if (!key || !KEY_RE.test(key)) throw invalid('Send an Idempotency-Key header (16 to 128 letters, digits, - or _).');
+    const { noticeIds } = parse(z.object({ noticeIds: z.array(uuid).min(1, 'Select at least one notice.').max(100, 'Select at most 100 notices at a time.') }), req.body);
+    const ids = [...new Set(noticeIds)];
+    const rows = await db.fineNotice.findMany({ where: { organisationId: t.orgId, id: { in: ids } }, select: { id: true } });
+    // A foreign or unknown id fails the whole request without revealing which.
+    if (rows.length !== ids.length) throw notFound('Traffic notice');
+    const out: BulkPaymentResult = { officialUrl: adapter.officialPaymentUrl(''), started: [], blocked: [], totals: { USD: 0, ZWG: 0 } };
+    for (const id of ids) {
+      const derived = `b-${createHash('sha256').update(`${key}:${id}`).digest('hex').slice(0, 48)}`;
+      try {
+        const { a, u, replayed } = await handoff(req, id, derived);
+        out.started.push({ noticeId: id, noticeReference: u.noticeReference, attemptId: a.id, replayed });
+        if (u.amountMinor != null && u.currency && u.amountVerified) out.totals[u.currency as Currency] = (out.totals[u.currency as Currency] * 100 + u.amountMinor) / 100;
+      } catch (e) {
+        if (!(e instanceof HttpError) || e.status !== 409) throw e;
+        const n = await findNotice(t.orgId, id);
+        out.blocked.push({ noticeId: id, noticeReference: n.noticeReference, reason: e.message });
+      }
+    }
+    if (out.started.some((x) => !x.replayed)) {
+      await writeAudit(db, req, { entity: 'fine', entityId: t.orgId, action: 'payment_initiated', summary: `opened the official portal to pay ${out.started.length} selected traffic notice${out.started.length === 1 ? '' : 's'} (${out.blocked.length} could not be included).` });
+    }
+    res.status(200).json({ data: out });
+  });
+
+  // ---------------- Driver attribution ----------------
+  const reasonField = z.string().trim().min(5, 'Give the reason (at least 5 characters).').max(1000);
+
+  r.post('/fines/notices/:id/attribution', async (req, res) => {
+    const t = requirePermission(req, 'fines.attribution.manage');
+    const body = parse(
+      z.discriminatedUnion('action', [
+        z.object({ action: z.literal('confirm'), driverId: uuid.optional(), reason: reasonField }),
+        z.object({ action: z.literal('correct'), driverId: uuid, reason: reasonField }),
+        z.object({ action: z.literal('assign'), driverId: uuid, reason: reasonField }),
+        z.object({ action: z.literal('unassign'), reason: reasonField }),
+        z.object({ action: z.literal('rematch'), reason: reasonField }),
+      ]),
+      req.body,
+    );
+    const n = await findNotice(t.orgId, req.params.id);
+    const u = await db.$transaction((tx) => decide(tx, req, n, body as Decision, body.reason));
+    res.json({ data: await detail(t.orgId, u, t.auth.userId) });
+  });
+
+  /** Re-runs matching for every notice whose driver was not decided by a person. */
+  r.post('/fines/attribution/rematch', async (req, res) => {
+    const t = requirePermission(req, 'fines.attribution.manage');
+    const rows = await db.fineNotice.findMany({ where: { organisationId: t.orgId, attributionMethod: { notIn: ['reviewer_confirmed', 'reviewer_corrected', 'reviewer_assigned', 'reviewer_unassigned', 'legacy_verified'] } } });
+    let changed = 0;
+    for (const n of rows) {
+      const u = await db.$transaction((tx) => rematchNotice(tx, env, req, actorOf(req), n, { notify: false, note: 'Matching re-run for all notices.' }));
+      if (u !== n) changed++;
+    }
+    await writeAudit(db, req, { entity: 'fine', entityId: t.orgId, action: 'updated', summary: `re-ran driver matching for ${rows.length} traffic notice${rows.length === 1 ? '' : 's'}; ${changed} changed.` });
+    res.json({ data: { checked: rows.length, changed } });
+  });
+
+  r.get('/fines/attribution-requests', async (req, res) => {
+    const { orgId, auth } = tenantOf(req);
+    const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+    const rows = await db.fineAttributionRequest.findMany({ where: { organisationId: orgId, ...(status ? { status } : {}) }, orderBy: { createdAt: 'desc' }, take: 500 });
+    const notices = new Map((await db.fineNotice.findMany({ where: { organisationId: orgId, id: { in: rows.map((x) => x.noticeId) } }, select: { id: true, noticeReference: true, registration: true } })).map((n) => [n.id, n]));
+    const l = await labels(db, orgId);
+    res.json({ data: rows.map((x) => requestView(x, notices.get(x.noticeId) ?? { noticeReference: '—', registration: '—' }, l, auth.userId)) });
+  });
+
+  r.post('/fines/notices/:id/attribution-requests', async (req, res) => {
+    const t = requirePermission(req, 'fines.attribution.request');
+    const body = parse(z.object({ kind: z.enum(['correction', 'identification']), proposedDriverId: uuid.nullable().optional(), reason: z.string().trim().min(10, 'Explain the request (at least 10 characters).').max(2000) }), req.body);
+    const n = await findNotice(t.orgId, req.params.id);
+    if (body.proposedDriverId && !(await db.driver.findFirst({ where: { id: body.proposedDriverId, organisationId: t.orgId } }))) throw notFound('Driver');
+    if (await db.fineAttributionRequest.findFirst({ where: { organisationId: t.orgId, noticeId: n.id, status: 'open', requestedById: t.auth.userId } })) throw conflict('You already have an open request for this notice.');
+    const row = await db.$transaction(async (tx) => {
+      const r2 = await tx.fineAttributionRequest.create({ data: { organisationId: t.orgId, noticeId: n.id, kind: body.kind, proposedDriverId: body.proposedDriverId ?? null, reason: body.reason, requestedBy: t.auth.name, requestedById: t.auth.userId } });
+      await tx.fineAttributionEvent.create({ data: { organisationId: t.orgId, noticeId: n.id, kind: 'request_submitted', fromStatus: n.attributionStatus, toStatus: n.attributionStatus, fromDriverId: n.driverId, toDriverId: n.driverId, method: n.attributionMethod, reason: `${body.kind === 'correction' ? 'Correction' : 'Identification'} requested: ${body.reason}`, evidence: { requestId: r2.id, proposedDriverId: body.proposedDriverId ?? null }, actor: t.auth.name, actorId: t.auth.userId } });
+      await writeAudit(tx, req, { entity: 'fine', entityId: n.id, vehicleId: n.vehicleId, driverId: body.proposedDriverId ?? n.driverId, action: 'created', summary: `requested a driver ${body.kind} for traffic notice ${n.noticeReference}.` });
+      await notifyFine(tx, env, t.orgId, n, `Driver ${body.kind} requested for traffic notice ${n.noticeReference}`, 'Attribution review requested');
+      return r2;
+    });
+    res.status(201).json({ data: requestView(row, n, await labels(db, t.orgId), t.auth.userId) });
+  });
+
+  r.post('/fines/attribution-requests/:id/decision', async (req, res) => {
+    const t = requirePermission(req, 'fines.attribution.manage');
+    const body = parse(z.object({ decision: z.enum(['accepted', 'rejected']), driverId: uuid.nullable().optional(), reason: reasonField }), req.body);
+    const rq = await db.fineAttributionRequest.findFirst({ where: { id: req.params.id, organisationId: t.orgId } });
+    if (!rq) throw notFound('Request');
+    if (rq.status !== 'open') throw conflict('This request has already been decided.');
+    if (rq.requestedById && rq.requestedById === t.auth.userId) throw forbidden('A request must be decided by someone other than the person who made it.');
+    const n = await findNotice(t.orgId, rq.noticeId);
+    const driverId = body.driverId ?? rq.proposedDriverId;
+    if (body.decision === 'accepted' && !driverId) throw invalid('Choose the driver to accept this request.', { driverId: ['Required.'] });
+    const u = await db.$transaction(async (tx) => {
+      const closed = await tx.fineAttributionRequest.updateMany({ where: { id: rq.id, status: 'open' }, data: { status: body.decision, resolvedBy: t.auth.name, resolvedById: t.auth.userId, resolution: body.reason, resolvedAt: new Date() } });
+      if (closed.count !== 1) throw conflict('This request has already been decided.');
+      await tx.fineAttributionEvent.create({ data: { organisationId: t.orgId, noticeId: n.id, kind: body.decision === 'accepted' ? 'request_accepted' : 'request_rejected', fromStatus: n.attributionStatus, toStatus: n.attributionStatus, fromDriverId: n.driverId, toDriverId: n.driverId, method: n.attributionMethod, reason: body.reason, evidence: { requestId: rq.id }, actor: t.auth.name, actorId: t.auth.userId } });
+      await writeAudit(tx, req, { entity: 'fine', entityId: n.id, vehicleId: n.vehicleId, action: body.decision === 'accepted' ? 'approved' : 'rejected', summary: `${body.decision} the driver ${rq.kind} request for traffic notice ${n.noticeReference}.` });
+      if (body.decision === 'rejected' || n.driverId === driverId) return n;
+      return decide(tx, req, n, { action: n.driverId ? 'correct' : 'assign', driverId: driverId! }, `Request accepted: ${body.reason}`);
+    });
+    res.json({ data: await detail(t.orgId, u, t.auth.userId) });
+  });
+
+  r.post('/fines/attribution-requests/:id/withdraw', async (req, res) => {
+    const t = requirePermission(req, 'fines.attribution.request');
+    const rq = await db.fineAttributionRequest.findFirst({ where: { id: req.params.id, organisationId: t.orgId } });
+    if (!rq) throw notFound('Request');
+    if (rq.requestedById !== t.auth.userId) throw forbidden('Only the person who made a request can withdraw it.');
+    if (rq.status !== 'open') throw conflict('This request has already been decided.');
+    const n = await findNotice(t.orgId, rq.noticeId);
+    await db.$transaction(async (tx) => {
+      await tx.fineAttributionRequest.update({ where: { id: rq.id }, data: { status: 'withdrawn', resolvedBy: t.auth.name, resolvedById: t.auth.userId, resolution: 'Withdrawn by the requester.', resolvedAt: new Date() } });
+      await tx.fineAttributionEvent.create({ data: { organisationId: t.orgId, noticeId: n.id, kind: 'request_withdrawn', fromStatus: n.attributionStatus, toStatus: n.attributionStatus, fromDriverId: n.driverId, toDriverId: n.driverId, method: n.attributionMethod, reason: 'Request withdrawn.', evidence: { requestId: rq.id }, actor: t.auth.name, actorId: t.auth.userId } });
+      await writeAudit(tx, req, { entity: 'fine', entityId: n.id, vehicleId: n.vehicleId, action: 'cancelled', summary: `withdrew a driver ${rq.kind} request for traffic notice ${n.noticeReference}.` });
+    });
+    res.status(204).end();
+  });
+
+  /** Everything the Fines Centre knows about one driver: linked notices, suggestions, payments and attribution changes. */
+  r.get('/fines/drivers/:driverId', async (req, res) => {
+    const { orgId } = tenantOf(req);
+    const d = await db.driver.findFirst({ where: { id: req.params.driverId, organisationId: orgId } });
+    if (!d) throw notFound('Driver');
+    const rows = await db.fineNotice.findMany({ where: { organisationId: orgId, OR: [{ driverId: d.id }, { suggestedDriverId: d.id, driverId: null }] }, orderBy: { offenceDate: 'desc' } });
+    const l = await labels(db, orgId);
+    const views = rows.map((n) => noticeView(n, l));
+    const linked = views.filter((n) => n.driverId === d.id);
+    const suggested = views.filter((n) => n.driverId !== d.id);
+    const verifiedOutstanding: Record<Currency, number> = { USD: 0, ZWG: 0 };
+    for (const n of linked) {
+      if (!['paid', 'cancelled'].includes(n.paymentStatus) && n.verification === 'verified' && n.amountVerified && n.amount) verifiedOutstanding[n.amount.currency] = Math.round((verifiedOutstanding[n.amount.currency] + n.amount.amount) * 100) / 100;
+    }
+    const ids = rows.map((n) => n.id);
+    const [attempts, receipts, events] = await Promise.all([
+      db.finePaymentAttempt.findMany({ where: { organisationId: orgId, noticeId: { in: ids } }, orderBy: { createdAt: 'desc' } }),
+      db.finePaymentRecord.findMany({ where: { organisationId: orgId, noticeId: { in: ids } }, orderBy: { createdAt: 'desc' } }),
+      db.fineAttributionEvent.findMany({ where: { organisationId: orgId, OR: [{ fromDriverId: d.id }, { toDriverId: d.id }, { noticeId: { in: ids } }] }, orderBy: { at: 'desc' }, take: 300 }),
+    ]);
+    const nm = new Map(views.map((n) => [n.id, n]));
+    const refOf = new Map((await db.fineNotice.findMany({ where: { organisationId: orgId, id: { in: [...new Set(events.map((e) => e.noticeId))] } }, select: { id: true, noticeReference: true } })).map((n) => [n.id, n.noticeReference]));
+    const vehicles = new Map<string, { vehicleId: string | null; label: string; notices: number }>();
+    for (const n of linked) {
+      const k = n.vehicleId ?? 'none';
+      const v = vehicles.get(k) ?? vehicles.set(k, { vehicleId: n.vehicleId, label: n.vehicleLabel ?? n.registration, notices: 0 }).get(k)!;
+      v.notices++;
+    }
+    const row = (noticeId: string) => ({ noticeId, noticeReference: nm.get(noticeId)?.noticeReference ?? '—', registration: nm.get(noticeId)?.registration ?? '—', vehicleId: nm.get(noticeId)?.vehicleId ?? null, driverId: nm.get(noticeId)?.driverId ?? null, driverName: nm.get(noticeId)?.driverName ?? null });
+    const payments: FinePaymentHistoryRow[] = [
+      ...attempts.map((a) => ({ id: a.id, kind: 'attempt' as const, ...row(a.noticeId), status: a.status, amount: null, reference: null, actor: a.initiatedBy, at: a.createdAt.toISOString(), note: a.resolution })),
+      ...receipts.map((p) => ({ id: p.id, kind: 'receipt' as const, ...row(p.noticeId), status: p.status, amount: { amount: p.amountMinor / 100, currency: p.currency as Currency }, reference: p.receiptNumber, actor: p.verifiedBy ?? p.recordedBy, at: (p.verifiedAt ?? p.createdAt).toISOString(), note: p.rejectionReason })),
+    ].sort((a, b) => b.at.localeCompare(a.at));
+    const data: DriverFinesView = {
+      driverId: d.id,
+      driverName: `${d.firstName} ${d.lastName}`,
+      summary: {
+        total: linked.length,
+        outstanding: linked.filter((n) => !['paid', 'cancelled'].includes(n.paymentStatus)).length,
+        paid: linked.filter((n) => n.paymentStatus === 'paid').length,
+        disputed: linked.filter((n) => ['open', 'under_review'].includes(n.disputeStatus)).length,
+        unverified: views.filter((n) => n.verification === 'unverified').length,
+        suggested: suggested.length,
+        verifiedOutstanding,
+      },
+      notices: [...linked, ...suggested],
+      vehicles: [...vehicles.values()].sort((a, b) => b.notices - a.notices),
+      payments,
+      events: events.map((e) => eventView(e, refOf.get(e.noticeId))),
+    };
+    res.json({ data });
   });
 
   r.post('/fines/attempts/:id/status', async (req, res) => {
