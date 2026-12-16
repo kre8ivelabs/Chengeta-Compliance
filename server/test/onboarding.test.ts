@@ -247,6 +247,19 @@ describe('email verification and invitations', () => {
     expect((await pub().post('/auth/password/reset', { token, password: 'another-new-password' })).status).toBe(400);
     expect((await user.get('/vehicles')).status).toBe(401);
   });
+
+  it('lets only one of two simultaneous requests use a reset link', async () => {
+    const f = await createOrg(db);
+    const res = await pub().post('/auth/password/forgot', { email: f.users.auditor });
+    const token = new URL(res.body.data.link).searchParams.get('token')!;
+    const [a, b] = await Promise.all([
+      pub().post('/auth/password/reset', { token, password: 'first-racing-password' }),
+      pub().post('/auth/password/reset', { token, password: 'second-racing-password' }),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([204, 400]);
+    const completed = await db.securityEvent.count({ where: { type: 'password_reset_completed', email: f.users.auditor } });
+    expect(completed).toBe(1);
+  });
 });
 
 describe('onboarding progress', () => {

@@ -318,7 +318,9 @@ export function accountRoutes(db: Db, env: Env): Router {
     await db.$transaction(async (tx) => {
       const u = await tx.user.findUniqueOrThrow({ where: { id: row.userId } });
       if (u.status === 'deactivated') throw new HttpError(400, 'invalid_token', 'This reset link is invalid or has expired.');
-      await tx.emailToken.update({ where: { id: row.id }, data: { usedAt: new Date() } });
+      // Claim the token with a guarded update so two concurrent requests cannot both use it.
+      const claimed = await tx.emailToken.updateMany({ where: { id: row.id, usedAt: null, expiresAt: { gt: new Date() } }, data: { usedAt: new Date() } });
+      if (claimed.count !== 1) throw new HttpError(400, 'invalid_token', 'This reset link is invalid or has expired.');
       await tx.user.update({ where: { id: u.id }, data: { passwordHash: hash, failedLogins: 0, lockedUntil: null, ...(row.purpose === 'set_password' ? { status: 'active', emailVerifiedAt: new Date() } : {}) } });
       const ended = await tx.session.updateMany({ where: { userId: u.id, revokedAt: null }, data: { revokedAt: new Date() } });
       await securityEvent(tx, q, { type: 'password_reset_completed', severity: u.platformAdmin ? 'high' : 'warning', summary: `${row.purpose === 'set_password' ? 'First password set' : 'Password reset'} for ${u.email}; ${ended.count} session(s) ended.${u.platformAdmin ? ' Two-step verification is still required at sign-in.' : ''}`, userId: u.id, email: u.email });
