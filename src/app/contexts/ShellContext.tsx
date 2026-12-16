@@ -11,6 +11,9 @@ interface ShellContextValue {
   setNotificationsOpen(open: boolean): void;
   helpOpen: boolean;
   setHelpOpen(open: boolean): void;
+  /** Label for the last breadcrumb on detail pages (e.g. a fleet number). */
+  pageCrumb: string | null;
+  setPageCrumb(label: string | null): void;
 }
 
 const ShellContext = createContext<ShellContextValue | null>(null);
@@ -22,6 +25,7 @@ export function ShellProvider({ children }: { children: ReactNode }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [pageCrumb, setPageCrumb] = useState<string | null>(null);
 
   const toggleCollapsed = useCallback(() => {
     setCollapsed((c) => {
@@ -42,8 +46,10 @@ export function ShellProvider({ children }: { children: ReactNode }) {
       setNotificationsOpen,
       helpOpen,
       setHelpOpen,
+      pageCrumb,
+      setPageCrumb,
     }),
-    [collapsed, toggleCollapsed, mobileNavOpen, searchOpen, notificationsOpen, helpOpen],
+    [collapsed, toggleCollapsed, mobileNavOpen, searchOpen, notificationsOpen, helpOpen, pageCrumb],
   );
   return <ShellContext.Provider value={value}>{children}</ShellContext.Provider>;
 }

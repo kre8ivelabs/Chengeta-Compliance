@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import {
   flexRender,
   getCoreRowModel,
@@ -9,6 +9,7 @@ import {
   type ColumnDef,
   type FilterFn,
   type RowData,
+  type RowSelectionState,
   type SortingState,
 } from '@tanstack/react-table';
 import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react';
@@ -40,6 +41,16 @@ interface DataTableProps<T> {
   caption: string;
   getRowId?: (row: T) => string;
   rowClassName?: (row: T) => string | undefined;
+  /** Enables a checkbox column. Requires getRowId. */
+  selectedIds?: string[];
+  onSelectedIdsChange?: (ids: string[]) => void;
+  /** Called when a row is clicked outside any interactive element. */
+  onRowClick?: (row: T) => void;
+  rowLabel?: (row: T) => string;
+}
+
+function isInteractive(e: MouseEvent): boolean {
+  return !!(e.target as HTMLElement).closest('a,button,input,select,textarea,label,[role="menu"],[role="menuitem"]');
 }
 
 const includesText: FilterFn<unknown> = (row, columnId, filter: string) => {
@@ -60,7 +71,49 @@ export function DataTable<T>({
   caption,
   getRowId,
   rowClassName,
+  selectedIds,
+  onSelectedIdsChange,
+  onRowClick,
+  rowLabel,
 }: DataTableProps<T>) {
+  const selectable = !!onSelectedIdsChange;
+  const rowSelection: RowSelectionState = useMemo(
+    () => Object.fromEntries((selectedIds ?? []).map((id) => [id, true])),
+    [selectedIds],
+  );
+  const allColumns = useMemo<ColumnDef<T, any>[]>(() => { // eslint-disable-line @typescript-eslint/no-explicit-any
+    if (!selectable) return columns;
+    return [
+      {
+        id: '__select',
+        enableSorting: false,
+        meta: { className: 'w-10' },
+        header: ({ table }) => (
+          <input
+            type="checkbox"
+            aria-label="Select all matching rows"
+            className="h-4 w-4 rounded border-line-strong accent-brand"
+            checked={table.getIsAllRowsSelected()}
+            ref={(el) => {
+              if (el) el.indeterminate = table.getIsSomeRowsSelected();
+            }}
+            onChange={table.getToggleAllRowsSelectedHandler()}
+          />
+        ),
+        cell: ({ row }) => (
+          <input
+            type="checkbox"
+            aria-label={`Select ${rowLabel?.(row.original) ?? 'row'}`}
+            className="h-4 w-4 rounded border-line-strong accent-brand"
+            checked={row.getIsSelected()}
+            disabled={!row.getCanSelect()}
+            onChange={row.getToggleSelectedHandler()}
+          />
+        ),
+      },
+      ...columns,
+    ];
+  }, [columns, selectable, rowLabel]);
   const [sorting, setSorting] = useState<SortingState>(initialSorting);
   const [pagination, setPagination] = useState({ pageIndex: 0, pageSize });
   const [lastFilter, setLastFilter] = useState(globalFilter);
@@ -72,8 +125,13 @@ export function DataTable<T>({
 
   const table = useReactTable({
     data,
-    columns,
-    state: { sorting, globalFilter, pagination },
+    columns: allColumns,
+    state: { sorting, globalFilter, pagination, rowSelection },
+    enableRowSelection: selectable,
+    onRowSelectionChange: (updater) => {
+      const next = typeof updater === 'function' ? updater(rowSelection) : updater;
+      onSelectedIdsChange?.(Object.keys(next).filter((k) => next[k]));
+    },
     onSortingChange: setSorting,
     onPaginationChange: setPagination,
     globalFilterFn: includesText as FilterFn<T>,
@@ -97,7 +155,7 @@ export function DataTable<T>({
 
   return (
     <div>
-      <div className="overflow-x-auto">
+      <div className="relative overflow-x-auto">
         <table className="w-full min-w-[640px] border-collapse text-xs">
           <caption className="sr-only">{caption}</caption>
           <thead>
@@ -159,7 +217,13 @@ export function DataTable<T>({
               : rows.map((row) => (
                   <tr
                     key={row.id}
-                    className={cn('border-b border-line/70 transition-colors hover:bg-brand-50', rowClassName?.(row.original))}
+                    onClick={onRowClick ? (e: MouseEvent) => !isInteractive(e) && onRowClick(row.original) : undefined}
+                    className={cn(
+                      'border-b border-line/70 transition-colors hover:bg-brand-50',
+                      onRowClick && 'cursor-pointer',
+                      row.getIsSelected() && 'bg-brand-light/60',
+                      rowClassName?.(row.original),
+                    )}
                   >
                     {row.getVisibleCells().map((cell) => {
                       const meta = cell.column.columnDef.meta;

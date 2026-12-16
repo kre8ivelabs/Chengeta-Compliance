@@ -6,7 +6,9 @@ export const STATUS_TONE: Record<ComplianceStatus, BadgeTone> = {
   compliant: 'success',
   expiring: 'warning',
   overdue: 'danger',
+  missing: 'danger',
   pending: 'neutral',
+  rejected: 'danger',
 };
 
 export function StatusBadge({ status, className }: { status: ComplianceStatus; className?: string }) {

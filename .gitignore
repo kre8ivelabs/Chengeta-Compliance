@@ -4,3 +4,11 @@ dist
 .env.local
 *.log
 .DS_Store
+
+# Local review artefacts and unused drafts, kept out of the repository
+/ws3-filtered.png
+/ws3-integrations.png
+/ws3-mobile.png
+/ws4-report.pdf
+/ws4-reports.png
+/site/src/layout.tsx

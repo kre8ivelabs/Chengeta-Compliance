@@ -3,7 +3,7 @@ export function downloadCsv(filename: string, headers: string[], rows: (string |
   const escape = (v: string | number): string => {
     const s = String(v);
     // Neutralise spreadsheet formula injection.
-    const safe = /^[=+\-@]/.test(s) ? `'${s}` : s;
+    const safe = typeof v === 'string' && /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
     return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
   };
   const csv = [headers, ...rows].map((r) => r.map(escape).join(',')).join('\r\n');

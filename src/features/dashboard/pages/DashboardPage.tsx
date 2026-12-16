@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { BellRing, Download, RefreshCw } from 'lucide-react';
-import type { DashboardPeriod, DashboardSummary } from '@/types/dashboard';
+import type { DashboardFilters, DashboardPeriod, DashboardSummary } from '@/types/dashboard';
 import { isDemonstrationMode } from '@/config/env';
 import { useAuth } from '@/app/contexts/AuthContext';
 import { useOrganisation } from '@/app/contexts/OrganisationContext';
 import { ROUTES } from '@/constants/routes';
-import { COMPLIANCE_CATEGORY_LABEL, COMPLIANCE_STATUS_LABEL } from '@/constants/labels';
+import { COMPLIANCE_STATUS_LABEL } from '@/constants/labels';
+import { ScopeFilters, scopeLabel } from '@/components/filters/ScopeFilters';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { DateRangeSelector } from '@/components/forms/DateRangeSelector';
 import { Button } from '@/components/ui/Button';
@@ -27,6 +28,7 @@ import { PriorityActions } from '../components/PriorityActions';
 import { FleetIndicators } from '../components/FleetIndicators';
 import { UpcomingRenewalsTable } from '../components/UpcomingRenewalsTable';
 import { Insights } from '../components/Insights';
+import { OnboardingBanner } from '@/features/onboarding/OnboardingBanner';
 import { RecentActivity } from '../components/RecentActivity';
 import { TrendsCard } from '../components/TrendsCard';
 import { ExpenditureCard } from '../components/ExpenditureCard';
@@ -45,6 +47,7 @@ function exportSummary(d: DashboardSummary, orgName: string) {
     ['Organisation', orgName],
     ['Generated', d.generatedAt],
     ['Period', DASHBOARD_PERIODS.find((p) => p.value === d.period)?.label ?? d.period],
+    ['Scope', scopeLabel(d.filters)],
     [],
     ['KPI', 'Value'],
     ...d.kpis.map((k) => [k.label, k.unit === '%' ? `${k.value}%` : k.value]),
@@ -55,18 +58,20 @@ function exportSummary(d: DashboardSummary, orgName: string) {
     ['Department', 'Vehicles', 'Fully compliant', 'Rate %', 'Missing documents'],
     ...d.departments.map((x) => [x.department, x.vehicles, x.compliant, x.rate, x.outstandingDocuments]),
     [],
-    ['Expenditure category', 'Amount (USD)'],
-    ...d.expenditure.map((x) => [COMPLIANCE_CATEGORY_LABEL[x.category], x.amount]),
+    ['Expenditure category', 'Currency', 'Amount'],
+    ...d.expenditure.flatMap((c) => c.byCategory.map((x) => [x.label, c.currency, x.amount])),
+    ...d.expenditure.map((c) => ['Total', c.currency, c.total]),
   ];
   downloadCsv(`chengeta-executive-summary-${toIsoDate(new Date())}.csv`, ['CHENGETA Compliance — Executive summary', ''], rows);
 }
 
 export default function DashboardPage() {
   const [period, setPeriod] = useState<DashboardPeriod>(DEFAULT_DASHBOARD_PERIOD);
+  const [filters, setFilters] = useState<DashboardFilters>({});
   const { user } = useAuth();
   const { current } = useOrganisation();
   const { notify } = useToast();
-  const { data, isLoading, isError, error, refetch, isFetching } = useDashboardSummary(period);
+  const { data, isLoading, isError, error, refetch, isFetching } = useDashboardSummary(period, filters);
 
   const now = new Date();
   const periodCaption = `${formatDate(addDays(now, -PERIOD_DAYS[period]).toISOString())} – ${formatDate(now.toISOString())}`;
@@ -79,6 +84,7 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-5">
+      <OnboardingBanner />
       <PageHeader
         eyebrow={<DemoDataBadge />}
         title="Executive Dashboard"
@@ -121,6 +127,15 @@ export default function DashboardPage() {
         }
       />
 
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <ScopeFilters value={filters} onChange={setFilters} options={data?.options} />
+        {(filters.department || filters.vehicleType) && (
+          <Button size="sm" variant="ghost" onClick={() => setFilters({})}>
+            Clear filters
+          </Button>
+        )}
+      </div>
+
       {isError ? (
         <Card>
           <ErrorState message={errorMessage(error)} onRetry={() => void refetch()} />
@@ -158,7 +173,7 @@ export default function DashboardPage() {
               <TrendsCard trend={data?.trend} />
             </div>
             <div className="xl:col-span-3">
-              <ExpenditureCard expenditure={data?.expenditure} total={data?.expenditureTotal} />
+              <ExpenditureCard expenditure={data?.expenditure} />
             </div>
             <div className="xl:col-span-3">
               <DepartmentCompliance departments={data?.departments} />

@@ -2,7 +2,7 @@ import type { HTMLAttributes, ReactNode } from 'react';
 import { cn } from '@/utils/cn';
 
 export function Card({ className, ...rest }: HTMLAttributes<HTMLElement>) {
-  return <section className={cn('rounded-card border border-line/70 bg-white shadow-card', className)} {...rest} />;
+  return <section className={cn('min-w-0 rounded-card border border-line/70 bg-white shadow-card', className)} {...rest} />;
 }
 
 interface CardHeaderProps {

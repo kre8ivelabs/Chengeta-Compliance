@@ -1,18 +1,12 @@
-import type { ComplianceStatus } from '@/types/compliance';
+import { DEFAULT_POLICY } from '@/domain/compliance/policy';
 
-/** Days ahead of expiry at which an item is treated as "expiring soon". */
-export const EXPIRING_WINDOW_DAYS = 30;
+export { STATUS_SEVERITY, worstStatus, daysUntil, recordStatus } from '@/domain/compliance/status';
 
-const SEVERITY: Record<ComplianceStatus, number> = { overdue: 3, expiring: 2, pending: 1, compliant: 0 };
+/** Default expiring window, for display only. Organisation settings may differ. */
+export const EXPIRING_WINDOW_DAYS = DEFAULT_POLICY.expiringWindowDays;
 
-export function deriveItemStatus(daysRemaining: number, verified: boolean): ComplianceStatus {
-  if (daysRemaining < 0) return 'overdue';
-  if (daysRemaining <= EXPIRING_WINDOW_DAYS) return 'expiring';
-  if (!verified) return 'pending';
-  return 'compliant';
-}
-
-/** A vehicle takes the most severe status of its compliance items. */
-export function worstStatus(statuses: ComplianceStatus[]): ComplianceStatus {
-  return statuses.reduce<ComplianceStatus>((worst, s) => (SEVERITY[s] > SEVERITY[worst] ? s : worst), 'compliant');
+export function scoreTone(score: number): 'success' | 'warning' | 'danger' {
+  if (score >= 80) return 'success';
+  if (score >= 60) return 'warning';
+  return 'danger';
 }

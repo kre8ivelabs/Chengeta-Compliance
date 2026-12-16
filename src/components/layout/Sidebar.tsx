@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router';
-import { ChevronsLeft, ChevronsRight, LogOut, Settings, UserRound, X } from 'lucide-react';
+import { ChevronsLeft, ChevronsRight, Lock, LogOut, Settings, UserRound, X } from 'lucide-react';
 import { NAVIGATION } from '@/constants/navigation';
 import { ROUTES } from '@/constants/routes';
 import { ROLE_LABEL } from '@/constants/labels';
@@ -12,6 +12,8 @@ import { Avatar } from '@/components/ui/Avatar';
 import { DropdownMenu } from '@/components/ui/DropdownMenu';
 import { OrganisationSwitcher } from '@/components/navigation/OrganisationSwitcher';
 import { cn } from '@/utils/cn';
+import { useOrganisation } from '@/app/contexts/OrganisationContext';
+import { useNavAccess } from '@/app/ModuleGate';
 
 interface SidebarProps {
   /** Rendered inside the mobile drawer: always expanded, shows a close button. */
@@ -38,9 +40,14 @@ export function Sidebar({ variant = 'desktop' }: SidebarProps) {
   }, [pathname, collapsed]);
   const fullName = user ? `${user.firstName} ${user.lastName}` : '';
 
-  const groups = NAVIGATION.map((g) => ({ ...g, items: g.items.filter((i) => !i.platformOnly || isPlatformAdmin) })).filter(
-    (g) => g.items.length > 0,
-  );
+  const { current } = useOrganisation();
+  const canOpen = useNavAccess();
+  // Platform staff without a customer grant see only the platform pages and help.
+  // Members see only the modules their plan, the subscription state and their permissions allow.
+  const visible = (i: (typeof NAVIGATION)[number]['items'][number]) =>
+    i.platformOnly ? isPlatformAdmin : current ? canOpen(i) !== 'hidden' : i.id === 'help';
+  const groups = NAVIGATION.map((g) => ({ ...g, items: g.items.filter(visible) })).filter((g) => g.items.length > 0);
+  const locked = (i: (typeof NAVIGATION)[number]['items'][number]) => canOpen(i) === 'read_only';
 
   return (
     <aside
@@ -77,7 +84,7 @@ export function Sidebar({ variant = 'desktop' }: SidebarProps) {
       </div>
 
       <div className="shrink-0 border-y border-white/10">
-        <OrganisationSwitcher collapsed={collapsed} />
+        {(current || !isPlatformAdmin) && <OrganisationSwitcher collapsed={collapsed} />}
       </div>
 
       {/* Navigation */}
@@ -148,6 +155,9 @@ export function Sidebar({ variant = 'desktop' }: SidebarProps) {
                           {!collapsed && (
                             <span className="flex min-w-0 items-center gap-2 pr-3">
                               <span className="truncate">{item.label}</span>
+                              {locked(item) && (
+                                <Lock className="ml-auto h-3.5 w-3.5 shrink-0 text-white/60" aria-label="Read-only" />
+                              )}
                               {badge ? (
                                 <span
                                   className="ml-auto rounded-full bg-danger px-1.5 text-[0.625rem] font-semibold leading-[18px] text-white"
@@ -210,7 +220,7 @@ export function Sidebar({ variant = 'desktop' }: SidebarProps) {
                 <span className="flex min-w-0 items-center gap-2 pr-3">
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-xs font-medium">{fullName}</span>
-                    <span className="block truncate text-[0.625rem] text-white/65">{user ? ROLE_LABEL[user.role] : ''}</span>
+                    <span className="block truncate text-[0.625rem] text-white/65">{user ? (isPlatformAdmin && !current ? 'CHENGETA platform staff' : ROLE_LABEL[user.role]) : ''}</span>
                   </span>
                   <Settings className="h-4 w-4 shrink-0 text-white/70" aria-hidden />
                 </span>

@@ -1,3 +1,4 @@
+import { ReauthDialog } from '@/features/auth/components/ReauthDialog';
 import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ApiError } from '@/services/api/errors';
@@ -10,7 +11,9 @@ const queryClient = new QueryClient({
     queries: {
       refetchOnWindowFocus: false,
       retry: (failureCount, error) => {
-        if (error instanceof ApiError && (error.isUnauthorised || error.isForbidden)) return false;
+        // Retry only what may be transient: network failures and server errors.
+        // Client errors and "not available on this server" (501) will not change on retry.
+        if (error instanceof ApiError && error.status > 0 && (error.status < 500 || error.status === 501)) return false;
         return failureCount < 2;
       },
     },
@@ -23,6 +26,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
       <ToastProvider>
         <AuthProvider>
           <OrganisationProvider>{children}</OrganisationProvider>
+          <ReauthDialog />
         </AuthProvider>
       </ToastProvider>
     </QueryClientProvider>

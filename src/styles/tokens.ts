@@ -24,7 +24,9 @@ export const STATUS_COLOR = {
   compliant: COLORS.success,
   expiring: COLORS.warning,
   overdue: COLORS.danger,
+  missing: '#8F1D1D',
   pending: COLORS.neutral,
+  rejected: '#B4531F',
 } as const;
 
 export const TONE_COLOR = {

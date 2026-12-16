@@ -7,20 +7,23 @@ import { useAuth } from '@/app/contexts/AuthContext';
 import { loginSchema, type LoginFormValues } from '@/schemas/auth';
 import { ROUTES } from '@/constants/routes';
 import { isDemonstrationMode } from '@/config/env';
-import { errorMessage } from '@/services/api/errors';
+import { ApiError, errorMessage } from '@/services/api/errors';
 import { FormField } from '@/components/forms/FormField';
 import { Input } from '@/components/forms/Input';
 import { PasswordInput } from '@/components/forms/PasswordInput';
 import { Checkbox } from '@/components/forms/Checkbox';
 import { Button } from '@/components/ui/Button';
 import { AuthAlert, AuthLayout } from '../components/AuthLayout';
+import { MfaStep } from '../components/MfaStep';
+import { destinationFor } from '@/app/workspace';
 
 export default function LoginPage() {
-  const { login, status } = useAuth();
+  const { login, status, user, mfaChallenge, completeSignIn, cancelMfa } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [formError, setFormError] = useState<string | null>(null);
-  const from = (location.state as { from?: string } | null)?.from ?? ROUTES.dashboard;
+  const [pendingEmail, setPendingEmail] = useState<string | null>(null);
+  const from = (location.state as { from?: string } | null)?.from;
 
   const {
     register,
@@ -31,22 +34,58 @@ export default function LoginPage() {
     defaultValues: { email: '', password: '', rememberMe: false },
   });
 
-  if (status === 'authenticated') return <Navigate to={from} replace />;
+  if (status === 'authenticated' && user) return <Navigate to={destinationFor(user, from)} replace />;
 
   const onSubmit = handleSubmit(async (values) => {
     setFormError(null);
+    setPendingEmail(null);
     try {
-      await login(values);
-      navigate(from, { replace: true });
+      const result = await login(values);
+      if (result.kind === 'session') navigate(destinationFor(result.session.user, from), { replace: true });
     } catch (e) {
       setFormError(errorMessage(e));
+      // Registered but the email is not confirmed yet: offer a new confirmation link.
+      if (e instanceof ApiError && e.code === 'activation_required') setPendingEmail(values.email.trim().toLowerCase());
     }
   });
+
+  if (mfaChallenge) {
+    return (
+      <AuthLayout
+        title={mfaChallenge.stage === 'enrol' ? 'Set up two-step verification' : 'Two-step verification'}
+        subtitle={mfaChallenge.stage === 'enrol' ? 'Required for every CHENGETA platform account.' : 'One more step to protect your account.'}
+      >
+        <MfaStep
+          challenge={mfaChallenge}
+          onComplete={(session) => {
+            completeSignIn(session);
+            navigate(destinationFor(session.user, from), { replace: true });
+          }}
+          onCancel={() => {
+            void cancelMfa();
+            setFormError('Sign-in was cancelled or the verification step ended. Sign in again.');
+          }}
+        />
+      </AuthLayout>
+    );
+  }
 
   return (
     <AuthLayout title="Welcome to CHENGETA Compliance" subtitle="Sign in to manage your fleet’s compliance records.">
       <form onSubmit={onSubmit} noValidate className="space-y-4">
-        {formError && <AuthAlert tone="error">{formError}</AuthAlert>}
+        {formError && (
+          <AuthAlert tone="error">
+            {formError}
+            {pendingEmail && (
+              <>
+                {' '}
+                <Link to={ROUTES.registerVerify} state={{ email: pendingEmail }} className="font-medium underline">
+                  Send a new confirmation link
+                </Link>
+              </>
+            )}
+          </AuthAlert>
+        )}
         <FormField label="Email address" error={errors.email?.message} appearance="onBrand">
           {({ id, describedBy, invalid }) => (
             <Input
@@ -88,6 +127,12 @@ export default function LoginPage() {
         <Button type="submit" variant="inverse" size="lg" className="w-full" loading={isSubmitting}>
           {isSubmitting ? 'Signing in…' : 'Sign in'}
         </Button>
+        <p className="text-center text-sm text-white/80">
+          New to CHENGETA Compliance?{' '}
+          <Link to={ROUTES.register} className="font-medium text-white underline-offset-2 hover:underline">
+            Register your organisation
+          </Link>
+        </p>
         {isDemonstrationMode && (
           <AuthAlert tone="info">
             <span className="font-medium">Demonstration environment.</span> No real accounts exist here — sign in with any email

@@ -11,7 +11,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { formatDate, formatDaysRemaining } from '@/utils/format';
 import { cn } from '@/utils/cn';
-import { CATEGORY_ICON } from './categoryIcons';
+import { CATEGORY_ICON } from '@/constants/categoryIcons';
 
 type Filter = 'all' | 'critical' | 'high' | 'documents';
 const PRIORITY_RANK: Record<Priority, number> = { critical: 0, high: 1, medium: 2, low: 3 };

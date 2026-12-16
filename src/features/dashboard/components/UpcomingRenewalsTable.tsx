@@ -19,18 +19,10 @@ import { downloadCsv } from '@/utils/csv';
 import { formatDate, formatDaysRemaining } from '@/utils/format';
 import { toIsoDate } from '@/utils/dates';
 import { cn } from '@/utils/cn';
-import { CATEGORY_ICON } from './categoryIcons';
+import { CATEGORY_ICON } from '@/constants/categoryIcons';
 
 type Window = 'all' | 'overdue' | '30' | '90';
 const col = createColumnHelper<RenewalItem>();
-
-const RENEWAL_PATH: Partial<Record<ComplianceCategory, string>> = {
-  vehicle_licence: ROUTES.zinara,
-  road_user_charge: ROUTES.zinara,
-  insurance: ROUTES.insurance,
-  roadworthiness: ROUTES.inspections,
-  permit: ROUTES.permits,
-};
 
 function RowActions({ row }: { row: RenewalItem }) {
   const navigate = useNavigate();
@@ -42,14 +34,14 @@ function RowActions({ row }: { row: RenewalItem }) {
           id: 'renew',
           label: 'Record renewal',
           icon: <RotateCcw className="h-3.5 w-3.5" />,
-          onSelect: () => navigate(`${RENEWAL_PATH[row.category] ?? ROUTES.renewals}?vehicle=${row.vehicleId}`),
+          onSelect: () => navigate(`${ROUTES.complianceProfiles}/${row.vehicleId}?record=${row.recordId}`),
         },
-        { id: 'vehicle', label: 'View vehicle', icon: <CarFront className="h-3.5 w-3.5" />, onSelect: () => navigate(`${ROUTES.vehicles}?vehicle=${row.vehicleId}`) },
+        { id: 'vehicle', label: 'View vehicle', icon: <CarFront className="h-3.5 w-3.5" />, onSelect: () => navigate(`${ROUTES.vehicles}/${row.vehicleId}`) },
         {
           id: 'profile',
           label: 'View compliance profile',
           icon: <ClipboardCheck className="h-3.5 w-3.5" />,
-          onSelect: () => navigate(`${ROUTES.complianceProfiles}?vehicle=${row.vehicleId}`),
+          onSelect: () => navigate(`${ROUTES.complianceProfiles}/${row.vehicleId}`),
         },
       ]}
       trigger={({ toggle, ariaProps }) => (

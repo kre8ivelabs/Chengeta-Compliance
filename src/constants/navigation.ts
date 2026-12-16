@@ -1,12 +1,18 @@
 import type { LucideIcon } from 'lucide-react';
 import {
+  Banknote,
   BarChart3,
   BellRing,
   Building2,
   CarFront,
+  ListChecks,
   ClipboardCheck,
   CreditCard,
   FileStack,
+  GitBranch,
+  History,
+  LifeBuoy,
+  Gauge,
   IdCard,
   Landmark,
   LayoutDashboard,
@@ -17,9 +23,10 @@ import {
   ShieldCheck,
   UserCog,
   Wallet,
-  Wrench,
-} from 'lucide-react';
+  Wrench, Ticket } from 'lucide-react';
 import { ROUTES } from './routes';
+import type { ModuleKey } from '@/types/commercial';
+import type { Permission } from '@/domain/permissions';
 
 export interface NavItem {
   id: string;
@@ -33,6 +40,10 @@ export interface NavItem {
   phase: number;
   /** Only visible to CHENGETA platform administrators. */
   platformOnly?: boolean;
+  /** Module the page belongs to (src/domain/modules.ts). Its read permission is needed to open the page. */
+  module?: ModuleKey;
+  /** A permission needed beyond the module's read permission. */
+  permission?: Permission;
 }
 
 export interface NavGroup {
@@ -48,6 +59,7 @@ export const NAVIGATION: NavGroup[] = [
     items: [
       {
         id: 'dashboard',
+        module: 'dashboard',
         label: 'Executive Dashboard',
         shortLabel: 'Dashboard',
         path: ROUTES.dashboard,
@@ -63,6 +75,7 @@ export const NAVIGATION: NavGroup[] = [
     items: [
       {
         id: 'vehicles',
+        module: 'vehicles',
         label: 'Vehicle Register',
         path: ROUTES.vehicles,
         icon: CarFront,
@@ -71,6 +84,7 @@ export const NAVIGATION: NavGroup[] = [
       },
       {
         id: 'compliance-profiles',
+        module: 'compliance',
         label: 'Compliance Profiles',
         path: ROUTES.complianceProfiles,
         icon: ClipboardCheck,
@@ -78,7 +92,18 @@ export const NAVIGATION: NavGroup[] = [
         phase: 3,
       },
       {
+        id: 'fleet-check',
+        module: 'compliance',
+        label: 'Fleet Compliance Check',
+        shortLabel: 'Fleet check',
+        path: ROUTES.fleetCheck,
+        icon: ListChecks,
+        description: 'One-click assessment of every eligible vehicle, with the source and date of each result.',
+        phase: 7,
+      },
+      {
         id: 'drivers',
+        module: 'drivers',
         label: 'Driver Management',
         path: ROUTES.drivers,
         icon: IdCard,
@@ -93,6 +118,7 @@ export const NAVIGATION: NavGroup[] = [
     items: [
       {
         id: 'zinara',
+        module: 'zinara',
         label: 'ZINARA Management',
         shortLabel: 'ZINARA',
         path: ROUTES.zinara,
@@ -102,6 +128,7 @@ export const NAVIGATION: NavGroup[] = [
       },
       {
         id: 'insurance',
+        module: 'insurance',
         label: 'Insurance Management',
         shortLabel: 'Insurance',
         path: ROUTES.insurance,
@@ -111,6 +138,7 @@ export const NAVIGATION: NavGroup[] = [
       },
       {
         id: 'tolls',
+        module: 'tolls',
         label: 'ICEcash & Toll Management',
         shortLabel: 'Tolls',
         path: ROUTES.tolls,
@@ -119,7 +147,18 @@ export const NAVIGATION: NavGroup[] = [
         phase: 4,
       },
       {
+        id: 'traffic-fines',
+        module: 'traffic_fines',
+        label: 'Traffic Fines',
+        shortLabel: 'Fines',
+        path: ROUTES.trafficFines,
+        icon: Ticket,
+        description: 'Traffic notices by vehicle and driver, disputes, and payment on the official ZRP portal.',
+        phase: 7,
+      },
+      {
         id: 'inspections',
+        module: 'inspections',
         label: 'VID & Roadworthiness',
         shortLabel: 'Roadworthiness',
         path: ROUTES.inspections,
@@ -129,6 +168,7 @@ export const NAVIGATION: NavGroup[] = [
       },
       {
         id: 'permits',
+        module: 'permits',
         label: 'Permits & Regulatory',
         shortLabel: 'Permits',
         path: ROUTES.permits,
@@ -138,12 +178,22 @@ export const NAVIGATION: NavGroup[] = [
       },
       {
         id: 'renewals',
+        module: 'renewals',
         label: 'Renewals & Alerts',
         shortLabel: 'Renewals',
         path: ROUTES.renewals,
         icon: BellRing,
         description: 'Renewal calendar, overdue items, alert history and notification intervals.',
         phase: 4,
+      },
+      {
+        id: 'workflows',
+        module: 'workflows',
+        label: 'Workflows',
+        path: ROUTES.workflows,
+        icon: GitBranch,
+        description: 'Step-by-step renewal and follow-up workflows, assigned by role.',
+        phase: 5,
       },
     ],
   },
@@ -153,6 +203,7 @@ export const NAVIGATION: NavGroup[] = [
     items: [
       {
         id: 'documents',
+        module: 'documents',
         label: 'Document Centre',
         shortLabel: 'Documents',
         path: ROUTES.documents,
@@ -161,7 +212,18 @@ export const NAVIGATION: NavGroup[] = [
         phase: 5,
       },
       {
+        id: 'payments',
+        module: 'payments',
+        label: 'Finance & Payments',
+        shortLabel: 'Payments',
+        path: ROUTES.payments,
+        icon: Banknote,
+        description: 'Invoices, arrears, quotations, payment approvals, receipts and reconciliation. No funds are held.',
+        phase: 7,
+      },
+      {
         id: 'finance',
+        module: 'finance',
         label: 'Finance & Reconciliation',
         shortLabel: 'Finance',
         path: ROUTES.finance,
@@ -176,7 +238,18 @@ export const NAVIGATION: NavGroup[] = [
     label: 'Intelligence',
     items: [
       {
+        id: 'compliance-intelligence',
+        module: 'intelligence',
+        label: 'Compliance Intelligence',
+        shortLabel: 'Intelligence',
+        path: ROUTES.intelligence,
+        icon: Gauge,
+        description: 'Explainable scores by vehicle, department and organisation, with trends and risk.',
+        phase: 5,
+      },
+      {
         id: 'reports',
+        module: 'reports',
         label: 'Reports & Analytics',
         shortLabel: 'Reports',
         path: ROUTES.reports,
@@ -192,6 +265,7 @@ export const NAVIGATION: NavGroup[] = [
     items: [
       {
         id: 'integrations',
+        module: 'integrations',
         label: 'Integrations',
         path: ROUTES.integrations,
         icon: Plug,
@@ -200,6 +274,7 @@ export const NAVIGATION: NavGroup[] = [
       },
       {
         id: 'organisation',
+        module: 'organisation_settings',
         label: 'Organisation',
         path: ROUTES.organisation,
         icon: Building2,
@@ -208,6 +283,7 @@ export const NAVIGATION: NavGroup[] = [
       },
       {
         id: 'users',
+        module: 'user_management',
         label: 'Users & Roles',
         path: ROUTES.users,
         icon: UserCog,
@@ -216,11 +292,32 @@ export const NAVIGATION: NavGroup[] = [
       },
       {
         id: 'billing',
+        module: 'subscription_billing',
         label: 'Subscription & Billing',
         shortLabel: 'Billing',
         path: ROUTES.billing,
         icon: CreditCard,
         description: 'Plan, vehicle allowance, usage and invoice history.',
+        phase: 7,
+      },
+      {
+        id: 'audit',
+        module: 'organisation_settings',
+        permission: 'audit.read',
+        label: 'Audit Log',
+        path: ROUTES.audit,
+        icon: History,
+        description: 'Read-only record of every change, who made it and when.',
+        phase: 7,
+      },
+      {
+        id: 'help',
+        module: 'support',
+        label: 'Help & Support',
+        shortLabel: 'Help',
+        path: ROUTES.help,
+        icon: LifeBuoy,
+        description: 'Help-centre articles and support tickets with CHENGETA.',
         phase: 7,
       },
     ],
